@@ -144,3 +144,54 @@ test("placed 2U dots sit 1.7 mm outside the back-cut; in-pocket centres die", ()
   const under = circles.filter(c => Math.abs(c.origin[1] - yBelow) < 0.4)
   expect(under.length).toBeGreaterThanOrEqual(1)
 })
+
+test("DotsBuilder respects _rs: 180 by rotating stabilizer dots to the opposite side", () => {
+  const key = fakeKey({ x: 0, y: 0, w: 2, h: 1 })
+  key.stabilizerAngle = new Decimal(180)
+  const pts = keyDotLocals(key, [key], MX_SMALL)
+  const h = mxStabHousing("mx-small")
+  const gap = 1 + STAB_CLEAR_MM
+  // Upright yBelow is -8 - 2.7 = -10.7; rotated 180° becomes +10.7!
+  const flipped = pts.filter(p => Math.abs(p.y - -(h.minY - gap)) < 1e-6)
+  expect(flipped).toHaveLength(2)
+})
+
+test("DotsBuilder skips stab rings when stabilizerCutoutType is none", () => {
+  const key = fakeKey({ x: 0, y: 0, w: 2, h: 1 })
+  const pts = keyDotLocals(key, [key], { ...MX, stabilizerCutoutType: "none" })
+  expect(pts).toHaveLength(4)
+  expect(pts.every(p => Math.abs(Math.abs(p.x) - 9.525) < 1e-6)).toBe(true)
+})
+
+test("DotsBuilder treats explicit 0 back-cut offset as 0, not 1", () => {
+  const key = fakeKey({ x: 0, y: 0, w: 2, h: 1 })
+  const pts = keyDotLocals(key, [key], {
+    ...MX_SMALL,
+    layerOutlines: { "Top-BACK_CUT": { offset: 0 } },
+  })
+  const h = mxStabHousing("mx-small")
+  const yBelowZero = h.minY - (0 + STAB_CLEAR_MM)
+  expect(pts.filter(p => Math.abs(p.y - yBelowZero) < 1e-6)).toHaveLength(2)
+})
+
+test("DotsBuilder enforces DOT_RADIUS_MM plate-edge clearance", () => {
+  const key = fakeKey({ x: 0, y: 0, w: 1, h: 1 })
+  // Plate tightly wraps the 1U key (offset 0) so corner dots at ±9.525 sit ON the edge (< 1.5 mm clearance)
+  const opts = {
+    ...MX,
+    outlines: [{
+      zone: 1,
+      offset: 0,
+      fillet: 0,
+      shape: "convex",
+      vertices: [
+        { centerX: 0, centerY: 0 },
+        { centerX: 1, centerY: 0 },
+        { centerX: 1, centerY: 1 },
+        { centerX: 0, centerY: 1 },
+      ],
+    }],
+  }
+  const tight = buildPlacedDots([key], opts, "Top-Dots")
+  expect(tight).toBeNull()
+})

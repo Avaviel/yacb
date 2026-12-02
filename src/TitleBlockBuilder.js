@@ -104,15 +104,33 @@ export function wrapTextLines(text, heightMm, maxWidth) {
   if (!words.length) {
     return []
   }
+  const splitToken = token => {
+    if (strokeWidth(token, heightMm) <= maxWidth) {
+      return [token]
+    }
+    const chunks = []
+    let rest = token
+    while (rest.length) {
+      let piece = fitText(rest, heightMm, maxWidth)
+      if (!piece.length) {
+        piece = rest.slice(0, 1)
+      }
+      chunks.push(piece)
+      rest = rest.slice(piece.length)
+    }
+    return chunks
+  }
   const lines = []
   let current = ""
-  for (const word of words) {
-    const trial = current ? `${current} ${word}` : word
-    if (current && strokeWidth(trial, heightMm) > maxWidth) {
-      lines.push(current)
-      current = word
-    } else {
-      current = trial
+  for (const rawWord of words) {
+    for (const word of splitToken(rawWord)) {
+      const trial = current ? `${current} ${word}` : word
+      if (current && strokeWidth(trial, heightMm) > maxWidth) {
+        lines.push(current)
+        current = word
+      } else {
+        current = trial
+      }
     }
   }
   if (current) {
@@ -159,7 +177,7 @@ function notesFromTop(lines, x, yTop, width, labelH, valueH, lineGap) {
   let y = yTop - labelH - 0.85 - valueH
   const list = lines && lines.length ? lines : [""]
   list.forEach((line, i) => {
-    models["line" + i] = placeText(line, x, y, valueH, width, false)
+    models["line" + i] = placeText(line, x, y, valueH, width, true)
     y -= valueH + lineGap
   })
   return { models }

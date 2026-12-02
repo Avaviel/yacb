@@ -3,8 +3,71 @@ import json5 from "json5";
 import { Key } from './Key'
 
 // KLE raw data emits _zones:{1:{...}} — JSON5 cannot use bare numeric keys.
-function quoteNumericKeys(text) {
-    return String(text || "").replace(/([{,]\s*)(\d+)\s*:/g, '$1"$2":')
+// Scan outside string literals so legends/notes containing ", 2:" or "{1:" stay intact.
+export function quoteNumericKeys(text) {
+    const src = String(text || "")
+    const len = src.length
+    let out = ""
+    let i = 0
+    while (i < len) {
+        const ch = src[i]
+        // String literal (single or double quoted)
+        if (ch === '"' || ch === "'") {
+            const quote = ch
+            out += ch
+            i += 1
+            while (i < len) {
+                const c = src[i]
+                out += c
+                i += 1
+                if (c === "\\" && i < len) {
+                    out += src[i]
+                    i += 1
+                } else if (c === quote) {
+                    break
+                }
+            }
+            continue
+        }
+        // Single-line comment
+        if (ch === "/" && src[i + 1] === "/") {
+            while (i < len && src[i] !== "\n") {
+                out += src[i]
+                i += 1
+            }
+            continue
+        }
+        // Block comment
+        if (ch === "/" && src[i + 1] === "*") {
+            out += "/*"
+            i += 2
+            while (i < len) {
+                if (src[i] === "*" && src[i + 1] === "/") {
+                    out += "*/"
+                    i += 2
+                    break
+                }
+                out += src[i]
+                i += 1
+            }
+            continue
+        }
+        out += ch
+        i += 1
+        if (ch === "{" || ch === ",") {
+            let j = i
+            while (j < len && /\s/.test(src[j])) j += 1
+            const numStart = j
+            while (j < len && src[j] >= "0" && src[j] <= "9") j += 1
+            const numEnd = j
+            while (j < len && /\s/.test(src[j])) j += 1
+            if (numEnd > numStart && j < len && src[j] === ":") {
+                out += src.slice(i, numStart) + '"' + src.slice(numStart, numEnd) + '"' + src.slice(numEnd, j + 1)
+                i = j + 1
+            }
+        }
+    }
+    return out
 }
 
 function parseKleJson(kleText) {
@@ -17,15 +80,12 @@ function parseKleJson(kleText) {
 }
 
 export function parseKle(kleText) {
-
-
     // Convert KLE text data to computable object
-    // KLE has two data formats: 
+    // KLE has two data formats:
     // - Directly json5-parseable (data from downloaded JSON files)
     // - Parseable with outer brackets added (data from the "raw data" tab)
     // The two are tried in succession, and if neither work the system gives up
 
-    console.log("Starting parse task")
     let kleData = null
 
     try {
@@ -33,9 +93,7 @@ export function parseKle(kleText) {
         if (!Array.isArray(kleData)) {
             kleData = [kleData]
         }
-        console.log("Parsed KLE data as json5")
     } catch (error) {
-        console.log("KLE data was unparseable, giving up")
         return null
     }
 
@@ -112,6 +170,7 @@ export function parseKle(kleText) {
     // CAD outline corners from KLE: _z / _zi, or a legend like Z1.0
     let cadZone = 0
     let cadIndex = 0
+    let hasCadIndex = false
     const outlineVerts = []
     let zoneSettings = {}
     let layerNotes = {}
@@ -152,7 +211,14 @@ export function parseKle(kleText) {
                     const zoneFromLabel = labelMatch ? parseInt(labelMatch[1], 10) : 0
                     const indexFromLabel = labelMatch ? parseInt(labelMatch[2], 10) : 0
                     const zone = cadZone || zoneFromLabel
-                    const index = cadZone ? cadIndex : indexFromLabel
+                    let index
+                    if (hasCadIndex) {
+                        index = cadIndex
+                    } else if (labelMatch) {
+                        index = indexFromLabel
+                    } else {
+                        index = outlineVerts.filter(v => v.zone === zone).length
+                    }
 
                     if (zone > 0) {
                         const corner = new Key(currX, currY, width, height, width2, height2, currAngle, currRotX, currRotY, independentSwitchAngle, stabilizerAngle, shift6UStabilizers, skipOrientationFix)
@@ -191,6 +257,7 @@ export function parseKle(kleText) {
                     skipOrientationFix = false
                     cadZone = 0
                     cadIndex = 0
+                    hasCadIndex = false
                     
                 }
 
@@ -257,6 +324,7 @@ export function parseKle(kleText) {
                     }
                     if (element.hasOwnProperty('_zi')) {
                         cadIndex = Number(element._zi) || 0
+                        hasCadIndex = true
                     }
 
                     // Cursor offsets
@@ -310,10 +378,16 @@ export function parseKle(kleText) {
         .sort((a, b) => a - b)
         .map(zone => {
             const settings = (zoneSettings && (zoneSettings[zone] || zoneSettings[String(zone)])) || {}
+            const rawFillet = settings.fillet
+            const rawOffset = settings.offset
             return {
                 zone,
-                fillet: Number(settings.fillet) || 0,
-                offset: Number(settings.offset) || 0,
+                fillet: rawFillet != null && rawFillet !== "" && Number.isFinite(Number(rawFillet))
+                    ? Number(rawFillet)
+                    : undefined,
+                offset: rawOffset != null && rawOffset !== "" && Number.isFinite(Number(rawOffset))
+                    ? Number(rawOffset)
+                    : undefined,
                 shape: settings.shape === "path" ? "path" : "convex",
                 vertices: byZone[zone].slice().sort((a, b) => a.index - b.index),
             }
@@ -382,6 +456,9 @@ export function normalizeYakbSettings(raw) {
     if (raw.includeLed != null) {
         out.includeLed = !!raw.includeLed
     }
+    if (raw.includeTitleBlocks != null) {
+        out.includeTitleBlocks = !!raw.includeTitleBlocks
+    }
     return out
 }
 
@@ -431,11 +508,6 @@ export function readKleLayerState(kleText) {
     }
     const yakb = normalizeYakbSettings(meta._yakb)
     return { notes, outlines, name, titleBlock, yakb }
-}
-
-export function readLayerNotes(kleText) {
-    const state = readKleLayerState(kleText)
-    return state ? state.notes : null
 }
 
 export function writeKleLayerState(kleText, state) {
@@ -503,15 +575,4 @@ export function writeKleLayerState(kleText, state) {
         return pretty.replace(/^\[/, "").replace(/\]\s*$/, "")
     }
     return pretty
-}
-
-export function writeLayerNotes(kleText, notes) {
-    const current = readKleLayerState(kleText) || { notes: {}, outlines: {} }
-    return writeKleLayerState(kleText, {
-        notes,
-        outlines: current.outlines,
-        name: current.name,
-        titleBlock: current.titleBlock,
-        yakb: current.yakb,
-    })
 }

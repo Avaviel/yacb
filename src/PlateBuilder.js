@@ -37,8 +37,8 @@ function uniquePoints(pts, eps = 0.02) {
     return out
 }
 
-function convexHull(pts) {
-    pts = uniquePoints(pts)
+function convexHull(pts, eps = 0.02) {
+    pts = uniquePoints(pts, eps)
     if (pts.length <= 2) {
         return pts.slice()
     }
@@ -72,8 +72,8 @@ function pointInPoly(p, poly) {
     return inside
 }
 
-function concaveHull(pts, maxEdge = 3) {
-    const hull = convexHull(pts)
+function concaveHull(pts, maxEdge = 3, eps = 0.02) {
+    const hull = convexHull(pts, eps)
     if (hull.length < 3) {
         return hull
     }
@@ -227,46 +227,58 @@ function perimeterPts(pts) {
     return total
 }
 
-function offsetPolygon(pts, dist) {
-    if (!dist || pts.length < 2) {
-        return pts
+function dedupeConsecutivePts(pts, eps = 1e-9) {
+    const clean = []
+    for (const p of pts || []) {
+        if (!clean.length) {
+            clean.push(p)
+            continue
+        }
+        const prev = clean[clean.length - 1]
+        if (Math.hypot(p.x - prev.x, p.y - prev.y) > eps) {
+            clean.push(p)
+        }
     }
-    const n = pts.length
-    let cx = 0
-    let cy = 0
-    for (const p of pts) {
-        cx += p.x
-        cy += p.y
+    while (clean.length > 1) {
+        const first = clean[0]
+        const last = clean[clean.length - 1]
+        if (Math.hypot(last.x - first.x, last.y - first.y) <= eps) {
+            clean.pop()
+        } else {
+            break
+        }
     }
-    cx /= n
-    cy /= n
+    return clean
+}
+
+export function offsetPolygon(pts, dist) {
+    if (!pts || pts.length < 3 || !dist) {
+        return (pts || []).slice()
+    }
+    const clean = dedupeConsecutivePts(pts)
+    const n = clean.length
+    if (n < 3) {
+        return pts.slice()
+    }
+    // Outward edge normal derived from polygon winding (matches KLE-CAD).
+    // Works identically in y-up CAD mm and y-down canvas coordinates.
+    const area = signedAreaPts(clean)
+    const outwardSign = area >= 0 ? 1 : -1
     const out = []
     for (let i = 0; i < n; i++) {
-        const prev = pts[(i + n - 1) % n]
-        const cur = pts[i]
-        const next = pts[(i + 1) % n]
-        let n1x = cur.y - prev.y
-        let n1y = prev.x - cur.x
-        let n2x = next.y - cur.y
-        let n2y = cur.x - next.x
-        const m1x = (prev.x + cur.x) / 2
-        const m1y = (prev.y + cur.y) / 2
-        if ((m1x - cx) * n1x + (m1y - cy) * n1y < 0) {
-            n1x = -n1x
-            n1y = -n1y
-        }
-        const m2x = (cur.x + next.x) / 2
-        const m2y = (cur.y + next.y) / 2
-        if ((m2x - cx) * n2x + (m2y - cy) * n2y < 0) {
-            n2x = -n2x
-            n2y = -n2y
-        }
-        const l1 = Math.hypot(n1x, n1y) || 1
-        const l2 = Math.hypot(n2x, n2y) || 1
-        n1x /= l1
-        n1y /= l1
-        n2x /= l2
-        n2y /= l2
+        const prev = clean[(i + n - 1) % n]
+        const cur = clean[i]
+        const next = clean[(i + 1) % n]
+        const inDx = cur.x - prev.x
+        const inDy = cur.y - prev.y
+        const outDx = next.x - cur.x
+        const outDy = next.y - cur.y
+        const inLen = Math.hypot(inDx, inDy) || 1
+        const outLen = Math.hypot(outDx, outDy) || 1
+        const n1x = (outwardSign * inDy) / inLen
+        const n1y = (-outwardSign * inDx) / inLen
+        const n2x = (outwardSign * outDy) / outLen
+        const n2y = (-outwardSign * outDx) / outLen
         let bx = n1x + n2x
         let by = n1y + n2y
         const bl = Math.hypot(bx, by)
@@ -330,10 +342,19 @@ export function buildOutlineModel(outlines, generatorOptions, options = {}) {
             continue
         }
 
-        let pts = verts.map(v => ({
-            x: toNum(v.centerX != null ? v.centerX : v.x),
-            y: toNum(v.centerY != null ? v.centerY : v.y),
-        })).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y))
+        // Convert corner vertices to CAD mm space first so non-square grids
+        // (e.g. Choc 18x17 mm) get exact mm offsets on every edge.
+        let pts = verts.map(v => {
+            const ux = toNum(v.centerX != null ? v.centerX : v.x, NaN)
+            const uy = toNum(v.centerY != null ? v.centerY : v.y, NaN)
+            if (!Number.isFinite(ux) || !Number.isFinite(uy)) {
+                return { x: NaN, y: NaN }
+            }
+            return {
+                x: new Decimal(ux).times(unitNum).toNumber(),
+                y: new Decimal(uy).times(heightNum).times(-1).toNumber(),
+            }
+        }).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y))
         if (pts.length < 2) {
             continue
         }
@@ -357,21 +378,22 @@ export function buildOutlineModel(outlines, generatorOptions, options = {}) {
             } else if (ringSimple) {
                 pts = ring
             } else if (!walkedSimple) {
-                pts = concaveHull(pts, 3)
+                const scaleMm = Math.min(unitNum, heightNum)
+                pts = concaveHull(pts, 3 * scaleMm, 0.02 * scaleMm)
             }
         }
-        const offsetMm = options.offset != null ? toNum(options.offset, 0) : toNum(outline.offset, 0)
-        pts = offsetPolygon(pts, offsetMm / unitNum)
+        const baseOffset = options.offset != null ? toNum(options.offset, 16) : toNum(outline.offset, 16)
+        const offsetMm = baseOffset + toNum(options.offsetDelta, 0)
+        if (offsetMm !== 0 && pts.length >= 3) {
+            pts = offsetPolygon(pts, offsetMm)
+        }
 
-        const points = pts.map(p => [
-            new Decimal(p.x).times(unitNum).toNumber(),
-            new Decimal(p.y).times(heightNum).times(-1).toNumber(),
-        ])
+        const points = pts.map(p => [p.x, p.y])
         const paths = {}
         for (let i = 0; i < points.length; i++) {
             paths["edge" + i] = new makerjs.paths.Line(points[i], points[(i + 1) % points.length])
         }
-        const fillet = options.fillet != null ? toNum(options.fillet, 0) : toNum(outline.fillet, 0)
+        const fillet = options.fillet != null ? toNum(options.fillet, 6) : toNum(outline.fillet, 6)
         if (fillet > 0 && points.length >= 3) {
             const names = Object.keys(paths)
             for (let i = 0; i < names.length; i++) {
@@ -413,7 +435,6 @@ export function buildPlate(keysArray, generatorOptions) {
     let maxY = new Decimal(Number.NEGATIVE_INFINITY)
 
     let switchGenerator;
-    console.log(generatorOptions.switchCutoutType)
     switch (generatorOptions.switchCutoutType) {
         case "mx-basic":
             switchGenerator = new SwitchMXBasic();
@@ -520,8 +541,6 @@ export function buildPlate(keysArray, generatorOptions) {
             acousticCutout = makerjs.model.rotate(acousticCutout, key.angle.plus(key.stabilizerAngle).times(-1).toNumber(), originNum)
             canvas.models["Acoustic" + id.toString()] = acousticCutout
         }
-
-        // TODO: Render acoustic cutouts
 
         let tempMinX = origin.x.minus(key.width.times(generatorOptions.unitWidth).times(0.5))
         let tempMaxX = origin.x.plus(key.width.times(generatorOptions.unitWidth).times(0.5))

@@ -113,7 +113,8 @@ function glyphSegments(ch) {
   const n = normalizeGlyphChar(ch)
   const raw = GLYPHS[n] || GLYPHS[n.toUpperCase()]
   if (!raw) {
-    return polylineToSegments([[0.05, 0], [0.55, 1.4], [0.55, 0], [0.05, 1.4]])
+    // Open bracket fallback (never forms closed bowtie triangles in CAD)
+    return polylineToSegments([[0.05, 1.4], [0.05, 0], [0.55, 0], [0.55, 1.4]])
   }
   const segs = []
   for (const poly of raw) {
@@ -149,6 +150,9 @@ const GLYPH_OPENERS = {
   ":": [
     { x: 0.33, y: 1.05, across: 0.08, axis: "h" },
     { x: 0.33, y: 0.2, across: 0.08, axis: "h" },
+  ],
+  ";": [
+    { x: 0.33, y: 1.05, across: 0.08, axis: "h" },
   ],
 }
 

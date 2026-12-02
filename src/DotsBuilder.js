@@ -1,7 +1,7 @@
 import makerjs from "makerjs"
 import Decimal from "decimal.js"
-import { isKeyStaggered, isKeyStaggeredBelow } from "./overkill"
-import { buildOutlineModel, zoneOutlineDefaults } from "./PlateBuilder"
+import { clusterMergeCircles, isKeyStaggered, isKeyStaggeredBelow } from "./overkill"
+import { buildOutlineModel } from "./PlateBuilder"
 import { resolveBackCutSettings } from "./BackCutBuilder"
 
 export const DOT_RADIUS_MM = 1.5
@@ -23,6 +23,12 @@ function toNum(value) {
   return Number(value)
 }
 
+function parseOptionalNum(value) {
+  if (value == null || (typeof value === "string" && value.trim() === "")) return null
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
+
 function unitMm(generatorOptions, which) {
   const raw = generatorOptions && generatorOptions[which]
   const n = raw instanceof Decimal ? raw.toNumber() : Number(raw)
@@ -38,6 +44,13 @@ function keySizeU(key) {
 /** Stab cutouts start at 2U (same threshold as StabilizerMXBasic). */
 export function keyHasStabs(key) {
   return keySizeU(key) >= 2
+}
+
+function hasActiveStabs(key, generatorOptions) {
+  if (generatorOptions && generatorOptions.stabilizerCutoutType === "none") {
+    return false
+  }
+  return keyHasStabs(key)
 }
 
 /** MX plate-mount stab centres (mm from switch). Same table as the cutout generators. */
@@ -79,6 +92,14 @@ function addStabRing(pts, cx, housing, gap) {
   pts.push({ x: cx + side, y: cy + STAB_OUTER_FROM_CENTER_MM })
 }
 
+function rotatePt(p, deg) {
+  if (!deg) return p
+  const r = (deg * Math.PI) / 180
+  const c = Math.cos(r)
+  const s = Math.sin(r)
+  return { x: p.x * c - p.y * s, y: p.x * s + p.y * c }
+}
+
 /**
  * Key-local millimetres, switch at origin, +Y up (stamp space).
  *
@@ -101,9 +122,10 @@ export function keyDotLocals(key, keysArray, generatorOptions) {
   const swapped = !!(key && !key.skipOrientationFix && h > w)
   const staggered = isKeyStaggered(key, keysArray)
   const staggerBelow = isKeyStaggeredBelow(key, keysArray)
-  const pts = []
+  const mirror = !!(generatorOptions && generatorOptions.mirrorStamps)
+  let pts = []
 
-  if (keyHasStabs(key)) {
+  if (hasActiveStabs(key, generatorOptions)) {
     const spacing = mxStabSpacing(key)
     const housing = mxStabHousing(generatorOptions && generatorOptions.stabilizerCutoutType)
     const bc = resolveBackCutSettings(
@@ -112,10 +134,15 @@ export function keyDotLocals(key, keysArray, generatorOptions) {
       generatorOptions && generatorOptions.switchFilletRadius,
       generatorOptions && generatorOptions.stabilizerFilletRadius
     )
-    const gap = (Number(bc.offset) || 1) + STAB_CLEAR_MM
+    const bcOffset = Number(bc.offset)
+    const gap = (Number.isFinite(bcOffset) ? bcOffset : 1) + STAB_CLEAR_MM
     if (spacing) {
       addStabRing(pts, -spacing.left, housing, gap)
       addStabRing(pts, spacing.right, housing, gap)
+    }
+    const relStabAngle = -(toNum(key.stabilizerAngle) - toNum(key.independentSwitchAngle))
+    if (Math.abs(relStabAngle) > 1e-6) {
+      pts = pts.map(p => rotatePt(p, relStabAngle))
     }
   } else if (staggered) {
     pts.push({ x: -halfU, y: STAGGER_DOWN_Y_MM })
@@ -132,17 +159,12 @@ export function keyDotLocals(key, keysArray, generatorOptions) {
   }
 
   if (swapped) {
-    return pts.map(p => ({ x: p.y, y: -p.x }))
+    pts = pts.map(p => ({ x: p.y, y: -p.x }))
+  }
+  if (mirror) {
+    pts = pts.map(p => ({ x: -p.x, y: p.y }))
   }
   return pts
-}
-
-function rotatePt(p, deg) {
-  if (!deg) return p
-  const r = (deg * Math.PI) / 180
-  const c = Math.cos(r)
-  const s = Math.sin(r)
-  return { x: p.x * c - p.y * s, y: p.x * s + p.y * c }
 }
 
 export function keyDotWorld(key, keysArray, generatorOptions) {
@@ -206,6 +228,16 @@ function pointInLoop(x, y, loop) {
   return inside
 }
 
+function diskInsideAnyLoop(x, y, radius, loops) {
+  const r = radius == null ? 0 : Number(radius)
+  for (const loop of loops || []) {
+    if (pointInLoop(x, y, loop) && distToLoop(x, y, loop) >= r) {
+      return true
+    }
+  }
+  return false
+}
+
 function modelToLoops(model) {
   if (!model) return []
   const copy = makerjs.model.clone(model)
@@ -242,13 +274,12 @@ function plateLoopsFromOptions(generatorOptions) {
   const outlines = (generatorOptions && generatorOptions.outlines) || []
   if (!outlines.length) return []
   const saved = ((generatorOptions.layerOutlines || {})["Top-SWITCH_PLATE"]) || {}
-  const defaults = zoneOutlineDefaults(outlines)
-  const offset = saved.offset != null && saved.offset !== "" ? Number(saved.offset) : defaults.offset
-  const fillet = saved.fillet != null && saved.fillet !== "" ? Number(saved.fillet) : defaults.fillet
-  const model = buildOutlineModel(outlines, generatorOptions, {
-    offset: Number.isFinite(offset) ? offset : defaults.offset,
-    fillet: Number.isFinite(fillet) ? fillet : defaults.fillet,
-  })
+  const opts = {}
+  const offset = parseOptionalNum(saved.offset)
+  const fillet = parseOptionalNum(saved.fillet)
+  if (offset != null) opts.offset = offset
+  if (fillet != null) opts.fillet = fillet
+  const model = buildOutlineModel(outlines, generatorOptions, opts)
   return modelToLoops(model)
 }
 
@@ -275,70 +306,99 @@ function backCutBoxLoops(keysArray, generatorOptions) {
     generatorOptions && generatorOptions.switchFilletRadius,
     generatorOptions && generatorOptions.stabilizerFilletRadius
   )
-  const off = Number(settings.offset) || 1
+  const rawOff = Number(settings.offset)
+  const off = Number.isFinite(rawOff) ? rawOff : 1
   const housing = mxStabHousing(generatorOptions && generatorOptions.stabilizerCutoutType)
   const unitW = unitMm(generatorOptions, "unitWidth")
   const unitH = unitMm(generatorOptions, "unitHeight")
+  const mirror = !!(generatorOptions && generatorOptions.mirrorStamps)
   const loops = []
   for (const key of keysArray || []) {
     const ox = toNum(key.centerX) * unitW
     const oy = toNum(key.centerY) * unitH * -1
     const angle = -(toNum(key.angle) + toNum(key.independentSwitchAngle))
+    const relStabAngle = -(toNum(key.stabilizerAngle) - toNum(key.independentSwitchAngle))
     const swapped = !!(key && !key.skipOrientationFix && toNum(key.height) > toNum(key.width))
-    const local = []
-    local.push(rectLoop(-7 - off, -7 - off, 7 + off, 7 + off))
-    const spacing = mxStabSpacing(key)
-    if (spacing) {
-      for (const cx of [-spacing.left, spacing.right]) {
-        local.push(rectLoop(
-          cx - housing.halfW - off,
-          housing.minY - off,
-          cx + housing.halfW + off,
-          housing.maxY + off
-        ))
-      }
+
+    let switchLoop = rectLoop(-7 - off, -7 - off, 7 + off, 7 + off)
+    if (swapped) {
+      switchLoop = switchLoop.map(p => ({ x: p.y, y: -p.x }))
     }
-    for (let loop of local) {
-      if (swapped) {
-        loop = loop.map(p => ({ x: p.y, y: -p.x }))
+    if (mirror) {
+      switchLoop = switchLoop.map(p => ({ x: -p.x, y: p.y }))
+    }
+    loops.push(worldLoop(switchLoop, ox, oy, angle))
+
+    if (hasActiveStabs(key, generatorOptions)) {
+      const spacing = mxStabSpacing(key)
+      if (spacing) {
+        for (const cx of [-spacing.left, spacing.right]) {
+          let stabLoop = rectLoop(
+            cx - housing.halfW - off,
+            housing.minY - off,
+            cx + housing.halfW + off,
+            housing.maxY + off
+          )
+          if (Math.abs(relStabAngle) > 1e-6) {
+            stabLoop = stabLoop.map(p => rotatePt(p, relStabAngle))
+          }
+          if (swapped) {
+            stabLoop = stabLoop.map(p => ({ x: p.y, y: -p.x }))
+          }
+          if (mirror) {
+            stabLoop = stabLoop.map(p => ({ x: -p.x, y: p.y }))
+          }
+          loops.push(worldLoop(stabLoop, ox, oy, angle))
+        }
       }
-      loops.push(worldLoop(loop, ox, oy, angle))
     }
   }
   return loops
 }
 
 /**
- * Place pegs, then drop any that sit in / nick the back-cut, or lie
- * outside the plate outline.
+ * Place pegs, drop any that sit in / nick the back-cut or fail plate-edge
+ * clearance, cluster-merge overlapping pegs, and re-validate merged centroids.
  */
-export function buildPlacedDots(keysArray, generatorOptions, layerName, backCutModel) {
+export function buildPlacedDots(keysArray, generatorOptions, layerName) {
   if (!keysArray || !keysArray.length) {
     return null
   }
   const boxKeepouts = backCutBoxLoops(keysArray, generatorOptions)
   const plate = plateLoopsFromOptions(generatorOptions)
+  const isValidDot = (x, y) => {
+    if (boxKeepouts.length && diskHitsKeepout(x, y, DOT_RADIUS_MM, boxKeepouts)) {
+      return false
+    }
+    if (plate.length && !diskInsideAnyLoop(x, y, DOT_RADIUS_MM, plate)) {
+      return false
+    }
+    return true
+  }
+
   const points = []
   for (const key of keysArray) {
     for (const p of keyDotWorld(key, keysArray, generatorOptions)) {
-      if (boxKeepouts.length && diskHitsKeepout(p.x, p.y, DOT_RADIUS_MM, boxKeepouts)) {
-        continue
+      if (isValidDot(p.x, p.y)) {
+        points.push(p)
       }
-      if (plate.length && !pointInAnyLoop(p.x, p.y, plate)) {
-        continue
-      }
-      points.push(p)
     }
   }
   if (!points.length) {
     return null
   }
-  return circlesModel(points, layerName || "Top-Dots")
-}
 
-function pointInAnyLoop(x, y, loops) {
-  for (const loop of loops || []) {
-    if (pointInLoop(x, y, loop)) return true
+  const model = circlesModel(points, layerName || "Top-Dots")
+  clusterMergeCircles(model)
+
+  // Re-validate merged centroids so a merge never drifts into a keepout or past the plate edge.
+  for (const [id, path] of Object.entries(model.paths)) {
+    if (!path || !path.origin || !isValidDot(path.origin[0], path.origin[1])) {
+      delete model.paths[id]
+    }
   }
-  return false
+  if (!Object.keys(model.paths).length) {
+    return null
+  }
+  return model
 }

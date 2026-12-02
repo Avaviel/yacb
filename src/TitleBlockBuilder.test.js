@@ -254,3 +254,10 @@ test("per-drawing feature block is a child model, not a sibling TITLE_BLOCK laye
   expect(drawing.models.TitleBlock.models.feature).toBeTruthy()
   expect(drawing.layer).toBe("Top-SWITCH_PLATE")
 })
+
+test("wrapTextLines splits overlong unbroken tokens cleanly within maxWidth", () => {
+  const longToken = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  const lines = wrapTextLines(longToken, 2.25, 30)
+  expect(lines.length).toBeGreaterThan(2)
+  expect(lines.join("")).toBe(longToken)
+})

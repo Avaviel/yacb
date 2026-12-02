@@ -174,3 +174,21 @@ test("Keys is 3.2 and Keys-MASS is 3.3", () => {
   expect(drawingInfoForLayer("Keys").drawingNo).toBe("3.2")
   expect(drawingInfoForLayer("Keys-MASS").drawingNo).toBe("3.3")
 })
+
+test("stepped Caps Lock (w2 set, h2 omitted) draws full 1.75U outline", () => {
+  const stepped = fakeKey({ x: 0, y: 0, w: 1.25, h: 1, w2: 1.75 })
+  const model = buildKeyOutlines([stepped], withKeys({ Keys: { fillet: 0 } }))
+  const ext = makerjs.measure.modelExtents(model)
+  expect(ext.width).toBeCloseTo(1.75 * 19.05, 2)
+  expect(ext.height).toBeCloseTo(19.05, 3)
+})
+
+test("Keys-MASS merges adjacent unrotated keys even with different rx/ry", () => {
+  const a = fakeKey({ x: 0, y: 0, w: 1, h: 1, angle: 0, rotx: 0, roty: 0 })
+  const b = fakeKey({ x: 1, y: 0, w: 1, h: 1, angle: 0, rotx: 5, roty: 3 })
+  const model = buildKeyMass([a, b], withKeys({ "Keys-MASS": { offset: 0, round: 0 } }))
+  expect(Object.keys(model.models)).toHaveLength(1)
+  expect(Object.keys(model.models.G0.models)).toHaveLength(1)
+  const ext = makerjs.measure.modelExtents(model)
+  expect(ext.width).toBeCloseTo(38.1, 4)
+})

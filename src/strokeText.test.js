@@ -43,3 +43,14 @@ test("lowercase letters stay smaller than capitals", () => {
   const lower = measureStrokeWidth("here", 3)
   expect(lower).toBeLessThan(upper)
 })
+
+test("semicolon gets an opener and unknown glyph fallback leaves no closed chains", () => {
+  expect(glyphOpeners(";")).toHaveLength(1)
+  const semi = strokeTextModel(";", 3, { breakProfiles: true })
+  const semiChains = makerjs.model.findChains(semi, { pointMatchingDistance: 0.004 }) || []
+  expect(semiChains.filter(c => c.endless)).toHaveLength(0)
+
+  const unknown = strokeTextModel("\u2603", 3, { breakProfiles: true })
+  const unkChains = makerjs.model.findChains(unknown, { pointMatchingDistance: 0.004 }) || []
+  expect(unkChains.filter(c => c.endless)).toHaveLength(0)
+})

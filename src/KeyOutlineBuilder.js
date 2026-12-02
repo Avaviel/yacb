@@ -157,16 +157,23 @@ function keyRects(key, unitW, unitH) {
   const w = toNum(key.width) || 1
   const h = toNum(key.height) || 1
   const rects = [keyRectMm(x, y, w, h, unitW, unitH)]
-  const w2 = key.width2 != null ? toNum(key.width2) : 0
-  const h2 = key.height2 != null ? toNum(key.height2) : 0
-  if (w2 > 0 && h2 > 0 && (Math.abs(w2 - w) > 1e-6 || Math.abs(h2 - h) > 1e-6 || key.x2 || key.y2)) {
-    rects.push(keyRectMm(x + toNum(key.x2), y + toNum(key.y2), w2, h2, unitW, unitH))
+  const hasSecond = key.width2 != null || key.height2 != null || key.x2 != null || key.y2 != null
+  if (hasSecond) {
+    const w2 = key.width2 != null ? toNum(key.width2, w) : w
+    const h2 = key.height2 != null ? toNum(key.height2, h) : h
+    const x2 = toNum(key.x2, 0)
+    const y2 = toNum(key.y2, 0)
+    if (w2 > 0 && h2 > 0 && (Math.abs(w2 - w) > 1e-6 || Math.abs(h2 - h) > 1e-6 || Math.abs(x2) > 1e-6 || Math.abs(y2) > 1e-6)) {
+      rects.push(keyRectMm(x + x2, y + y2, w2, h2, unitW, unitH))
+    }
   }
   return rects
 }
 
 function rotationKey(key) {
-  return `${toNum(key.angle)}|${toNum(key.rotx)}|${toNum(key.roty)}`
+  const angle = toNum(key.angle)
+  if (!angle) return "0"
+  return `${angle}|${toNum(key.rotx)}|${toNum(key.roty)}`
 }
 
 function rotateModel(model, key, unitW, unitH) {

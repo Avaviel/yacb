@@ -22,8 +22,19 @@ const SWITCH_HALF = 7
 const EPS = 0.02
 
 function num(value, fallback) {
+  if (value == null || (typeof value === "string" && value.trim() === "")) {
+    return fallback
+  }
   const n = value instanceof Decimal ? value.toNumber() : Number(value)
   return Number.isFinite(n) ? n : fallback
+}
+
+function isTallKey(key) {
+  if (!key || key.skipOrientationFix) return false
+  if (key.height instanceof Decimal) {
+    return key.height.gt(key.width)
+  }
+  return num(key.height, 1) > num(key.width, 1)
 }
 
 function createSwitchGenerator(type) {
@@ -110,23 +121,22 @@ function bumpedSquare(half, cornerR, bump, blend, notch, flatHalf) {
   }
   const model = { models: sides }
   if (cornerR > 0.001) {
-    const box = {
-      paths: {
-        lineTop: new makerjs.paths.Line([-half, half], [half, half]),
-        lineBottom: new makerjs.paths.Line([-half, -half], [half, -half]),
-        lineLeft: new makerjs.paths.Line([-half, half], [-half, -half]),
-        lineRight: new makerjs.paths.Line([half, half], [half, -half]),
-      },
+    const cornerPaths = {}
+    for (let i = 0; i < 4; i++) {
+      const a = sides["side" + i].paths.lineRight
+      const b = sides["side" + ((i + 1) % 4)].paths.lineLeft
+      if (!a || !b) continue
+      const lenA = Math.hypot(a.end[0] - a.origin[0], a.end[1] - a.origin[1])
+      const lenB = Math.hypot(b.end[0] - b.origin[0], b.end[1] - b.origin[1])
+      const rad = Math.min(cornerR, lenA - 0.01, lenB - 0.01)
+      if (rad > 0.001) {
+        const arc = makerjs.path.fillet(a, b, rad)
+        if (arc) cornerPaths["fillet" + i] = arc
+      }
     }
-    const fTL = makerjs.path.fillet(box.paths.lineTop, box.paths.lineLeft, cornerR)
-    const fTR = makerjs.path.fillet(box.paths.lineTop, box.paths.lineRight, cornerR)
-    const fBL = makerjs.path.fillet(box.paths.lineBottom, box.paths.lineLeft, cornerR)
-    const fBR = makerjs.path.fillet(box.paths.lineBottom, box.paths.lineRight, cornerR)
-    model.paths = {}
-    if (fTL) model.paths.filletTopLeft = fTL
-    if (fTR) model.paths.filletTopRight = fTR
-    if (fBL) model.paths.filletBottomLeft = fBL
-    if (fBR) model.paths.filletBottomRight = fBR
+    if (Object.keys(cornerPaths).length) {
+      model.paths = cornerPaths
+    }
   }
   return model
 }
@@ -272,15 +282,17 @@ function traceBoundaryLoop(edges, ek, start, used) {
   let current = start
   const loop = [{ x: current.x1, y: current.y1 }]
   for (let n = 0; n < edges.length + 2; n++) {
-    loop.push({ x: current.x2, y: current.y2 })
-    used.add(ek(current.x1, current.y1, current.x2, current.y2))
-    if (Math.abs(current.x2 - loop[0].x) < 1e-9 && Math.abs(current.y2 - loop[0].y) < 1e-9 && loop.length > 2) {
+    const endX = current.x2
+    const endY = current.y2
+    loop.push({ x: endX, y: endY })
+    used.add(ek(current.x1, current.y1, endX, endY))
+    if (Math.abs(endX - loop[0].x) < 1e-9 && Math.abs(endY - loop[0].y) < 1e-9 && loop.length > 2) {
       break
     }
     const next = edges.find(e =>
       !used.has(ek(e.x1, e.y1, e.x2, e.y2)) &&
-      Math.abs(e.x1 - current.x2) < 1e-9 &&
-      Math.abs(e.y1 - current.y2) < 1e-9
+      Math.abs(e.x1 - endX) < 1e-9 &&
+      Math.abs(e.y1 - endY) < 1e-9
     )
     if (!next) break
     current = next
@@ -482,15 +494,17 @@ export function unionLoopsToLoop(loops) {
   const used = new Set()
   const loop = [{ x: current.x1, y: current.y1 }]
   for (let n = 0; n < edges.length + 2; n++) {
-    loop.push({ x: current.x2, y: current.y2 })
-    used.add(ek(current.x1, current.y1, current.x2, current.y2))
-    if (Math.abs(current.x2 - loop[0].x) < 1e-9 && Math.abs(current.y2 - loop[0].y) < 1e-9 && loop.length > 2) {
+    const endX = current.x2
+    const endY = current.y2
+    loop.push({ x: endX, y: endY })
+    used.add(ek(current.x1, current.y1, endX, endY))
+    if (Math.abs(endX - loop[0].x) < 1e-9 && Math.abs(endY - loop[0].y) < 1e-9 && loop.length > 2) {
       break
     }
     const next = edges.find(e =>
       !used.has(ek(e.x1, e.y1, e.x2, e.y2)) &&
-      Math.abs(e.x1 - current.x2) < 1e-9 &&
-      Math.abs(e.y1 - current.y2) < 1e-9
+      Math.abs(e.x1 - endX) < 1e-9 &&
+      Math.abs(e.y1 - endY) < 1e-9
     )
     if (!next) break
     current = next
@@ -755,7 +769,7 @@ function outlineFromLoop(loop, settings, bumpPlan) {
 }
 
 function layoutKey(key) {
-  if (!key.skipOrientationFix && key.height > key.width) {
+  if (isTallKey(key)) {
     return {
       ...key,
       width: key.height,
@@ -806,10 +820,6 @@ export function resolveBackCutSettings(layerOutlines, familyId, switchFillet, st
     stabFillet: num(stabFillet, 0.5),
     cornerFillet: num(switchFillet, 0.5),
   }
-}
-
-export function generateBackCutTemplate(settings, generatorOptions) {
-  return fallbackSquare(settings, generatorOptions)
 }
 
 function buildKeyBackCut(key, switchGenerator, stabilizerGenerator, settings, generatorOptions) {
@@ -893,7 +903,7 @@ function buildKeyBackCut(key, switchGenerator, stabilizerGenerator, settings, ge
   }
 
   let model = outline
-  if (!key.skipOrientationFix && key.height > key.width) {
+  if (isTallKey(key)) {
     model = makerjs.model.rotate(model, -90)
   }
   return model
@@ -916,6 +926,7 @@ export function buildBackCutPart(keysArray, generatorOptions, layerName) {
   const unitHeight = generatorOptions.unitHeight instanceof Decimal
     ? generatorOptions.unitHeight
     : new Decimal(generatorOptions.unitHeight)
+  const mirror = !!(generatorOptions && generatorOptions.mirrorStamps)
 
   for (const key of keysArray || []) {
     const originNum = [
@@ -923,6 +934,9 @@ export function buildBackCutPart(keysArray, generatorOptions, layerName) {
       key.centerY.times(unitHeight).times(-1).toNumber(),
     ]
     let instance = buildKeyBackCut(key, switchGenerator, stabilizerGenerator, settings, generatorOptions)
+    if (mirror) {
+      instance = makerjs.model.mirror(instance, true, false)
+    }
     instance = makerjs.model.rotate(
       instance,
       key.angle.plus(key.independentSwitchAngle).times(-1).toNumber()

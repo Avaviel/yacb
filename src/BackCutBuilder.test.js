@@ -215,3 +215,21 @@ test("Choc back cut merges without MX-style bumps", () => {
   expect(ext.high[0]).toBeGreaterThan(15.5)
   expect(ext.high[0]).toBeLessThan(17)
 })
+
+test("mirrorStamps flips asymmetric 6U shifted back-cut left-right", () => {
+  const k6 = keyAt(6, 1, { shift6U: true })
+  const normal = buildBackCutPart([k6], options(), "Top-BACK_CUT")
+  const mirrored = buildBackCutPart([k6], options({ mirrorStamps: true }), "Top-BACK_CUT")
+  const nExt = makerjs.measure.modelExtents(normal)
+  const mExt = makerjs.measure.modelExtents(mirrored)
+  expect(mExt.high[0]).toBeCloseTo(-nExt.low[0], 3)
+  expect(mExt.low[0]).toBeCloseTo(-nExt.high[0], 3)
+})
+
+test("empty string offset falls back to default 1 while explicit 0 stays 0", () => {
+  const k = keyAt(1, 1)
+  const blank = buildBackCutPart([k], options({ layerOutlines: { "Top-BACK_CUT": { offset: "", bump: 0 } } }), "Top-BACK_CUT")
+  const zero = buildBackCutPart([k], options({ layerOutlines: { "Top-BACK_CUT": { offset: 0, bump: 0 } } }), "Top-BACK_CUT")
+  expect(makerjs.measure.modelExtents(blank).high[0]).toBeCloseTo(8, 3)
+  expect(makerjs.measure.modelExtents(zero).high[0]).toBeCloseTo(7, 3)
+})

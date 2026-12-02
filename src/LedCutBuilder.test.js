@@ -66,3 +66,15 @@ test("tall 1x2 rotates the slot with the switch", () => {
 test("Top-LED is drawing 1.4", () => {
   expect(drawingInfoForLayer("Top-LED").drawingNo).toBe("1.4")
 })
+
+test("mirrorStamps mirrors tall 1x2 LED slot left-right", () => {
+  const key = fakeKey({ x: 0, y: 0, w: 1, h: 2 })
+  const normal = buildLedCutouts([key], MX)
+  const mirrored = buildLedCutouts([key], { ...MX, mirrorStamps: true })
+  const ox = 9.525
+  const nExt = makerjs.measure.modelExtents(normal)
+  const mExt = makerjs.measure.modelExtents(mirrored)
+  const nCx = (nExt.low[0] + nExt.high[0]) / 2 - ox
+  const mCx = (mExt.low[0] + mExt.high[0]) / 2 - ox
+  expect(mCx).toBeCloseTo(-nCx, 4)
+})

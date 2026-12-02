@@ -64,6 +64,7 @@ export function buildLedCutouts(keysArray, generatorOptions, layerName = LED_LAY
   }
   const unitW = unitMm(generatorOptions, "unitWidth")
   const unitH = unitMm(generatorOptions, "unitHeight")
+  const mirror = !!(generatorOptions && generatorOptions.mirrorStamps)
   const canvas = { models: {}, layer: layerName }
   keysArray.forEach((key, i) => {
     const ox = toNum(key.centerX) * unitW
@@ -73,6 +74,9 @@ export function buildLedCutouts(keysArray, generatorOptions, layerName = LED_LAY
     let slot = ledSlotLocal()
     if (swapped) {
       slot = makerjs.model.rotate(slot, -90)
+    }
+    if (mirror) {
+      slot = makerjs.model.mirror(slot, true, false)
     }
     if (angle) {
       slot = makerjs.model.rotate(slot, angle)

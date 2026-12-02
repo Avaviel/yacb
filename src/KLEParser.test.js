@@ -1,4 +1,4 @@
-import { parseKle, readKleLayerState, writeKleLayerState } from "./KLEParser"
+import { parseKle, quoteNumericKeys, readKleLayerState, writeKleLayerState } from "./KLEParser"
 
 const compactDeskHead = `{name:"CAD desk (split islands)",_zones:{1:{offset:16,fillet:6,shape:"convex"},2:{offset:16,fillet:6,shape:"convex"}}},
 [{y:0.25,x:1,w:2},"Napping"]`
@@ -68,4 +68,35 @@ test("title block writes back into KLE meta and reads out again", () => {
   expect(state.name).toBe("CAD desk (split islands)")
   expect(state.outlines["Top-SWITCH_PLATE"].op).toBe("extrude")
   expect(state.outlines["Top-SWITCH_PLATE"].opMm).toBe("2")
+})
+
+test("quoteNumericKeys ignores numeric-colon patterns inside quoted strings", () => {
+  const raw = `{name:"Test {1: a}, 2: b",_zones:{1:{offset:16,fillet:6},2:{offset:8}}},["Ratio, 2:1","{1:x}",'alt, 3:4']`
+  const quoted = quoteNumericKeys(raw)
+  expect(quoted).toContain('"Test {1: a}, 2: b"')
+  expect(quoted).toContain('"Ratio, 2:1"')
+  expect(quoted).toContain('"{1:x}"')
+  expect(quoted).toContain("'alt, 3:4'")
+  const parsed = parseKle(raw)
+  expect(parsed).toBeTruthy()
+  expect(parsed.name).toBe("Test {1: a}, 2: b")
+  expect(parsed.keys).toHaveLength(3)
+  expect(parsed.zoneSettings[1].offset).toBe(16)
+  expect(parsed.zoneSettings[2].offset).toBe(8)
+})
+
+test("missing _zones offset and fillet remain undefined so defaults resolve to 16 / 6", () => {
+  const raw = `{_zones:{1:{shape:"convex"},2:{offset:0,fillet:0}}},[{d:true,_z:1,_zi:0},"Z1.0",{d:true,_z:1,_zi:1},"Z1.1",{d:true,_z:2,_zi:0},"Z2.0",{d:true,_z:2,_zi:1},"Z2.1"]`
+  const parsed = parseKle(raw)
+  expect(parsed.outlines).toHaveLength(2)
+  expect(parsed.outlines[0].offset).toBeUndefined()
+  expect(parsed.outlines[0].fillet).toBeUndefined()
+  expect(parsed.outlines[1].offset).toBe(0)
+  expect(parsed.outlines[1].fillet).toBe(0)
+})
+
+test("corner with _z set and no _zi falls back to label index", () => {
+  const raw = `[[{d:true,_z:1},"Z1.2",{d:true,_z:1},"Z1.0",{d:true,_z:1},"Z1.1"]]`
+  const parsed = parseKle(raw)
+  expect(parsed.outlines[0].vertices.map(v => v.index)).toEqual([0, 1, 2])
 })
