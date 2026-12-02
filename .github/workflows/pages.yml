@@ -24,13 +24,14 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - name: Run tests
+        run: npm test -- --watchAll=false
+        env:
+          CI: 'true'
       - name: Build site
         run: npm run build
         env:
-          # CRA fails the build on any eslint warning when CI is set (and
-          # Actions sets it automatically). Warnings stay visible in the log;
-          # they just don't block the deploy.
-          CI: 'false'
+          CI: 'true'
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build

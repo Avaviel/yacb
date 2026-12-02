@@ -1,6 +1,6 @@
 {
-    "name": "ai03 Plate Generator",
-    "short_name": "ai03 Plate Generator",
+    "name": "Yet Another CAD Builder",
+    "short_name": "YACB",
     "icons": [
         {
             "src": "/android-chrome-192x192.png",

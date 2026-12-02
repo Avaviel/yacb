@@ -1,11 +1,15 @@
+// Local utility script for converting DXF stamp drawings to JSON files in src/stamps/.
+// Note: `dxf-parser` is only needed when running this conversion script locally
+// (install temporarily with `npm install --no-save dxf-parser`).
+
 const fs = require('fs');
 const path = require('path');
 const DxfParser = require('dxf-parser');
 
 let folder = __dirname;
 // Optional: --dir=choc  and/or a filename substring
-// e.g. node convert-stamp.js --dir=choc
-//      node convert-stamp.js betterfit
+// e.g. node scripts/convert-stamp.js --dir=path/to/dxfs
+//      node scripts/convert-stamp.js --dir=path/to/dxfs betterfit
 let filterArg = null;
 for (const arg of process.argv.slice(2)) {
   if (arg.startsWith('--dir=')) {

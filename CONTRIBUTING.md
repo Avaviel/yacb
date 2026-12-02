@@ -1,28 +1,33 @@
-# Contributing
+# Contributing to YACB
 
-When contributing to this repository, please read the following thoroughly beforehand and follow the information outlined.  
+Thanks for helping improve YACB (Yet Another CAD Builder). Please review the notes below before opening a pull request.
 
-## Pull Request Conditions
+## Pull request guidelines
 
-- Ensure that all code is clean and organized to a reasonable extent. 
-- Do not submit PRs that break or modify the goal of this project, such as changing its target behavior from maximum accuracy to maximum efficiency with compromised accuracy. 
-- Whenever possible, do not submit PRs that change the structure of the project unless it is thoroughly discussed and agreed upon beforehand. In such cases, the only thing being modified within the PR should be the project structure. 
+- Keep code clean, readable, and free of ESLint warnings.
+- Preserve geometric accuracy (use `decimal.js` where precision matters) and coordinate parity with [KLE-CAD](https://avaviel.com/kle-cad) for zone outlines.
+- Run the test suite, linter, and production build before submitting:
+  ```bash
+  CI=true npm test -- --watchAll=false
+  npx eslint src/
+  CI=true npm run build
+  ```
+- Keep changes focused; discuss structural refactors in an issue before opening a large PR.
 
-## Adding cutouts - the quick and easy guide
+## Adding a cutout type
 
-0. Fork the project and make a branch and whatnot.
-1. Duplicate whichever existing cutout is most similar to the one you're trying to add in `src/cutouts`, or start from scratch by following `src/cutouts/CutoutGenerator.js`.
-2. Modify it to generate the cutout of your spec. Whenever possible, make sure it has absolutely no dependency on other cutout types.
-3. Name this new file in the format `TypePart[Style]` both for its class name and file, such as `SwitchMXBasic`, `SwitchAlpsSKCM`, `StabilizerAlpsAT101`, etc.
-4. Add an entry to the cutout selection drop-downs in `src/App.js` with a human-readable label and reasonable value.
-5. Add an import to your new cutout at the top of `src/PlateBuilder.js` alongside the others.
-6. Add your cutout to its respective switch block in `src/PlateBuilder.js` where the cutout generator is instantiated, using the select value that you decided on in step 4 as the identifier.
-7. Add a description of your new cutout in a brief, thorough manner in `src/HelpPanes.js`.
-8. Test that it is functional, and submit a PR.
+1. Duplicate the closest cutout class in `src/cutouts/` (or start from `src/cutouts/CutoutGenerator.js`).
+2. Name the class and file in `TypePart[Style]` format (e.g., `SwitchMXBasic`, `StabilizerMXSmall`).
+3. Register the new cutout in `src/PlateBuilder.js` and `src/BackCutBuilder.js`.
+4. Add an option to the dropdown in `src/App.js` and document it in `src/HelpPanes.js`.
+5. Add unit tests covering the new cutout and verify `npm test` passes.
 
-## Code of Conduct
+## Adding or updating stamp JSONs
 
-- Follow basic human etiquette.
-- Keep the content legal and agreeable.
-- Keep everything all-age, all-race, all-gender, all-human friendly.
-- Discussion of controversial/sensitive topics such as politics, religion, etc. are strictly forbidden. They are not necessary for creating a plate generator.
+1. Convert your DXF stamp locally using `scripts/convert-stamp.js` (requires `dxf-parser` installed locally, e.g., `npm install --no-save dxf-parser`).
+2. Place the resulting JSON in `src/stamps/` and import it explicitly in `src/otherPartsConfig.js`.
+3. Do not commit raw `.dxf` files under `src/stamps/`.
+
+## License
+
+All contributions are licensed under the project's AGPL-3.0 license (see [LICENSE](LICENSE)).

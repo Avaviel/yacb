@@ -1,69 +1,59 @@
-// Scans src/stamps/*.json at build time (non-recursive — ignores subfolders
-// such as "stamps tools") and builds stamp catalogs for the other-parts UI.
-// Stamp conversion tools live under stamps/stamps tools/ and must not be imported.
-// Registration is never a UI option (it is embedded in CAD exports only).
-//
-// Mirror option (App → Other plate parts → Mirror stamps):
-//   Left-right flips stamp geometry only. Registration marks stay at absolute X/Y.
-// FUTURE — Kailh Choc: when Choc stamps / hotswap variants are added, wire them
-// through the same switchFamilies + fits model AND keep the mirrorStamps option
-// (Choc will need the same left-right flip control as MX).
+// Static stamp imports for MX and Kailh Choc PG1350 workflows.
+// To convert new DXF stamp templates locally, use scripts/convert-stamp.js.
 
-function filenameToId(filename) {
-  return filename
-    .replace(/\.json$/i, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+import mxHotswapBetterfit from './stamps/MX-hotswap-betterfit.json'
+import mxHotswapTight from './stamps/MX-hotswap-tight.json'
+import holeCutsStamp from './stamps/hole_cuts.json'
+import chocHotswapStamp from './stamps/choc-hotswap.json'
+import chocHoleCutsStamp from './stamps/choc-hole-cuts.json'
+
+const stampMap = {
+  'mx-hotswap-betterfit': {
+    id: 'mx-hotswap-betterfit',
+    label: 'MX Hotswap Betterfit',
+    description: 'Stamp pattern from MX-hotswap-betterfit.json',
+    file: 'stamps/MX-hotswap-betterfit.json',
+    layerName: 'MX_HOTSWAP_BETTERFIT',
+    stampData: mxHotswapBetterfit,
+    type: 'stamp',
+  },
+  'mx-hotswap-tight': {
+    id: 'mx-hotswap-tight',
+    label: 'MX Hotswap Tight',
+    description: 'Stamp pattern from MX-hotswap-tight.json',
+    file: 'stamps/MX-hotswap-tight.json',
+    layerName: 'MX_HOTSWAP_TIGHT',
+    stampData: mxHotswapTight,
+    type: 'stamp',
+  },
+  'hole-cuts': {
+    id: 'hole-cuts',
+    label: 'Hole Cuts',
+    description: 'Stamp pattern from hole_cuts.json',
+    file: 'stamps/hole_cuts.json',
+    layerName: 'HOLE_CUTS',
+    stampData: holeCutsStamp,
+    type: 'stamp',
+  },
+  'choc-hotswap': {
+    id: 'choc-hotswap',
+    label: 'Choc Hotswap',
+    description: 'Stamp pattern from choc-hotswap.json',
+    file: 'stamps/choc-hotswap.json',
+    layerName: 'CHOC_HOTSWAP',
+    stampData: chocHotswapStamp,
+    type: 'stamp',
+  },
+  'choc-hole-cuts': {
+    id: 'choc-hole-cuts',
+    label: 'Choc Hole Cuts',
+    description: 'Stamp pattern from choc-hole-cuts.json',
+    file: 'stamps/choc-hole-cuts.json',
+    layerName: 'CHOC_HOLE_CUTS',
+    stampData: chocHoleCutsStamp,
+    type: 'stamp',
+  },
 }
-
-function filenameToLabel(filename) {
-  const base = filename.replace(/\.json$/i, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
-  return base
-    .split(' ')
-    .map(word => {
-      if (word.length <= 3 && word === word.toUpperCase()) {
-        return word
-      }
-      if (/^[A-Z0-9]+-/.test(word) || word.includes('-')) {
-        return word
-      }
-      return word.charAt(0).toUpperCase() + word.slice(1)
-    })
-    .join(' ')
-}
-
-function filenameToLayerName(filename) {
-  return filename
-    .replace(/\.json$/i, '')
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-}
-
-function loadStampMap() {
-  // false = do not recurse into subdirectories (e.g. "stamps tools")
-  const stampContext = require.context('./stamps', false, /\.json$/)
-  const map = {}
-
-  for (const key of stampContext.keys()) {
-    const filename = key.replace(/^\.\//, '')
-    const id = filenameToId(filename)
-    map[id] = {
-      id,
-      label: filenameToLabel(filename),
-      description: `Stamp pattern from ${filename}`,
-      file: `stamps/${filename}`,
-      layerName: filenameToLayerName(filename),
-      stampData: stampContext(key),
-      type: 'stamp',
-    }
-  }
-
-  return map
-}
-
-const stampMap = loadStampMap()
 
 function stampOrNull(id, labelOverride, descriptionOverride) {
   const stamp = stampMap[id]
@@ -78,13 +68,7 @@ function stampOrNull(id, labelOverride, descriptionOverride) {
 }
 
 /**
- * Switch families available in the other-parts selector.
- * Always-on stamps (back cut, hole cuts, switchplace extrude) export for every family.
- * Hotswap fit chooses which MX hotswap stamp is included.
- *
- * FUTURE — Kailh Choc: add a family entry with fits + hotswapStampId values, and ensure
- * the UI Mirror stamps toggle still applies (same generatorOptions.mirrorStamps path).
- * Registration must remain non-mirrored for Choc stamps as well.
+ * Switch families supported by the multi-layer hotswap stamp workflow.
  */
 export const switchFamilies = [
   {
@@ -156,37 +140,65 @@ export function familyForCutoutType(cutoutType) {
 }
 
 /**
- * Single multi-layer export: all geometry in one DXF/SVG, different layer names.
+ * Single multi-layer export: all geometry in one DXF/SVG, separated by layer name.
  *
  * Top-*  = primary / switch-plate related
- * Link-* = secondary plate (named "Link" so it can be MX now, Choc later)
+ * Link-* = secondary / hotswap plate layers (MX or Choc PG1350)
  *
  * Layers:
  *   Top-SWITCH_PLATE  — switch/stab/acoustic cutouts + the Top outline
- *   Top-BACK_CUT      — back-cut stamp (Top part)
- *   Top-Dots          — switchplace / dots stamp
- *   Top-LED           — optional 7×1.5 mm LED slot 5.1 mm below the switch
+ *   Top-BACK_CUT      — back-cut pocket (Top part)
+ *   Top-Dots          — 3.0 mm support bosses (Top-Dots layer, MX only)
+ *   Top-LED           — optional 7×1.5 mm LED slot 5.1 mm below each switch
  *   Link-HOLE_CUTS    — hole stamps + the Link outline
- *   Link-MX_HOTSWAP_* — selected hotswap fit
+ *   Link-*_HOTSWAP*   — selected hotswap fit
  *   Shell             — inner/outer case outline
- *   Keys              — 1U / 2U key rectangles (drawing 3.2)
+ *   Keys              — per-key outline rectangles (drawing 3.2)
  *   Keys-MASS         — combined key mass for case design (drawing 3.3)
- *
- * FUTURE — Kailh Choc: add Link-CHOC_* (or similar) layers; keep Top-* + one download.
  */
 export function getExportAssembly(switchFamilyId, fitId, options = {}) {
+  if (options.plateOnly) {
+    const layerList = ['Top-SWITCH_PLATE', 'Shell', 'Keys', 'Keys-MASS']
+    return {
+      id: 'FullExport',
+      label: 'Plate export',
+      description: 'Plate-only DXF/SVG (Top-SWITCH_PLATE + Shell + Keys + Keys-MASS)',
+      includeMainPlate: true,
+      mainPlateLayerName: 'Top-SWITCH_PLATE',
+      stamps: [],
+      layerSummary: layerList.join(' · '),
+      layerGroups: [
+        {
+          group: 'Top',
+          layers: [
+            { id: 'Top-SWITCH_PLATE', layerName: 'Top-SWITCH_PLATE', label: 'Top-SWITCH_PLATE', outlineKind: 'plate' },
+          ],
+        },
+        {
+          group: 'Shell',
+          layers: [
+            { id: 'Shell', layerName: 'Shell', label: 'Shell', outlineKind: 'shell' },
+          ],
+        },
+        {
+          group: 'Keys',
+          layers: [
+            { id: 'Keys', layerName: 'Keys', label: 'Keys', outlineKind: 'keys' },
+            { id: 'Keys-MASS', layerName: 'Keys-MASS', label: 'Keys-MASS', outlineKind: 'keys-mass' },
+          ],
+        },
+      ],
+    }
+  }
+
   const family = switchFamilies.find(f => f.id === switchFamilyId) || switchFamilies[0]
   const fit = (family?.fits || []).find(f => f.id === fitId)
     || (family?.fits || []).find(f => f.id === family?.defaultFitId)
     || (family?.fits || [])[0]
 
-  const switchplace = family.includeDots === false || options.includeDots === false
+  const topDots = family.includeDots === false || options.includeDots === false
     ? null
-    : stampOrNull(
-      'switchplace-extrude',
-      'Top Dots',
-      'Switchplace / dots stamp (Top-Dots layer)'
-    )
+    : { type: 'dots', modelKey: 'TopDots', layerName: 'Top-Dots', noteId: 'Top-Dots', hasOutline: false }
   const led = options.includeLed
     ? { type: 'led', modelKey: 'TopLed', layerName: 'Top-LED', noteId: 'Top-LED', hasOutline: false }
     : null
@@ -203,7 +215,7 @@ export function getExportAssembly(switchFamilyId, fitId, options = {}) {
 
   const stamps = [
     { type: 'backcut', modelKey: 'TopBackCut', layerName: 'Top-BACK_CUT', noteId: 'Top-BACK_CUT', hasOutline: false },
-    switchplace && { ...switchplace, modelKey: 'TopDots', layerName: 'Top-Dots', noteId: 'Top-Dots', hasOutline: false },
+    topDots,
     led,
     holeCuts && { ...holeCuts, modelKey: 'LinkHoleCuts', layerName: 'Link-HOLE_CUTS', noteId: 'Link-HOLE_CUTS', hasOutline: true },
     hotswap && { ...hotswap, modelKey: 'LinkHotswap', layerName: hotswapLayer, noteId: hotswapNoteId, hasOutline: false },
@@ -212,7 +224,7 @@ export function getExportAssembly(switchFamilyId, fitId, options = {}) {
   const layerList = [
     'Top-SWITCH_PLATE',
     'Top-BACK_CUT',
-    switchplace ? 'Top-Dots' : null,
+    topDots ? 'Top-Dots' : null,
     led ? 'Top-LED' : null,
     'Link-HOLE_CUTS',
     hotswapLayer,
@@ -235,7 +247,7 @@ export function getExportAssembly(switchFamilyId, fitId, options = {}) {
         layers: [
           { id: 'Top-SWITCH_PLATE', layerName: 'Top-SWITCH_PLATE', label: 'Top-SWITCH_PLATE', outlineKind: 'plate' },
           { id: 'Top-BACK_CUT', layerName: 'Top-BACK_CUT', label: 'Top-BACK_CUT', outlineKind: 'backcut' },
-          switchplace ? { id: 'Top-Dots', layerName: 'Top-Dots', label: 'Top-Dots', outlineKind: 'dots' } : null,
+          topDots ? { id: 'Top-Dots', layerName: 'Top-Dots', label: 'Top-Dots', outlineKind: 'dots' } : null,
           led ? { id: 'Top-LED', layerName: 'Top-LED', label: 'Top-LED', outlineKind: 'led' } : null,
         ].filter(Boolean),
       },
@@ -274,11 +286,6 @@ const LAYER_FEATURE_DEFAULTS = {
 
 export function layerFeatureDefault(id) {
   return LAYER_FEATURE_DEFAULTS[id] || { op: "cut", opMm: "" }
-}
-
-/** @deprecated use getExportAssembly — kept as thin wrapper for callers */
-export function getExportAssemblies(switchFamilyId, fitId, options) {
-  return [getExportAssembly(switchFamilyId, fitId, options)]
 }
 
 /** Short summary of layers for UI helper text. */

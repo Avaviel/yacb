@@ -3,7 +3,7 @@ export function DataHelpPane() {
     // _rs: Rotate stabilizers independently of the key (useful for bottom row stabs)
     // _rc: Rotate switch cutouts independently of the key
     // _ss: Shift stabilizers (Mainly for 6U off-center). false = Unshifted (default), true = Shifted
-    // _so: Skip automatic orientation fix 
+    // _so: Skip automatic orientation fix
     //      By default, the plategen will auto-rotate vertically tall switches so that they are treated as wide keys rotated 90deg
     //      Setting _so: true will skip this fix
 
@@ -87,7 +87,7 @@ export function SwitchCutoutPane() {
             <br />
             <h4>Mini Choc CPG1232</h4>
             <p>13.7 x 12.7 mm</p>
-            <p>For Choc CPG1232 switches, marketed by Kailh as "Mini Choc".<br />
+            <p>For Choc CPG1232 switches, marketed by Kailh as &quot;Mini Choc&quot;.<br />
                 Has a travel distance of 2.4mm.</p>
             <br />
             <h4>Omron B3G/B3G-S</h4>
@@ -109,7 +109,6 @@ export function SwitchCutoutPane() {
             <h4>Futaba MA</h4>
             <p>14 x 15 mm</p>
             <p>For Futaba MA mechanical switches.</p>
-            
         </div>
     )
 }
@@ -155,28 +154,12 @@ export function AdvancedPane() {
             <h2>Advanced Tuning</h2>
             <br />
             <h4>Unit Size</h4>
-            <p>What 1U equivalates to in millimeters. <br />
-                Standard is 19.05mm, but certain switches such as Choc may need different spacing.</p>
+            <p>What 1U equates to in millimeters.<br />
+                Standard MX is 19.05 mm; Kailh Choc PG1350 commonly uses 18 × 17 mm.</p>
             <br />
             <h4>Kerf</h4>
             <p>Offset to account for manufacturing margins. Useful for laser cutting and similar.<br />
                 Positive values yield smaller cutouts.</p>
-        </div>
-    )
-}
-
-export function RegistrationHelpPane() {
-
-    return (
-        <div>
-            <h2>Registration marks</h2>
-            <p>
-                <strong>Removed.</strong> All geometry is exported in a single multi-layer file with a shared origin,
-                so a separate alignment cross on a <code>CONSTRUCTION</code> layer is no longer generated.
-            </p>
-            <p>
-                Layers (Top-* and Link-*) line up as drawn. Use CAD layer visibility to work on each part.
-            </p>
         </div>
     )
 }
@@ -189,15 +172,17 @@ export function CompanionPane() {
             <p>
                 Draw the keyboard and plate-outline corners in
                 {' '}<strong>KLE-CAD</strong>, then paste the raw data into this page.
-                This site turns that into switch plates and stamp layers for 3D-printed hotswap builds.
+                YACB turns that into switch plates and hotswap stamp layers for 3D-printed builds.
             </p>
             <p>
                 Official keyboard-layout-editor.com will not accept the CAD zone fields
                 {' '}(<code>_z</code>, <code>_zi</code>, <code>_zones</code>).
-                Without those fields a layout should still load there, but this pair is meant to work together.
+                Without those fields a layout still loads there, while KLE-CAD and YACB are designed to work together.
             </p>
             <div className="cad-companion">
-                <a className="here" href="https://avaviel.com/yacb" target="_blank" rel="noopener noreferrer">This site</a>
+                <a href="https://avaviel.com/kle-cad" target="_blank" rel="noopener noreferrer">KLE-CAD</a>
+                <span className="arrow" aria-hidden="true">→</span>
+                <a className="here" href="https://avaviel.com/yacb" target="_blank" rel="noopener noreferrer">YACB</a>
                 <span className="arrow" aria-hidden="true">→</span>
                 <a href="https://github.com/Avaviel/yacb" target="_blank" rel="noopener noreferrer">Source</a>
             </div>
@@ -215,41 +200,27 @@ export function AboutPane() {
         <div>
             <h2>YACB</h2>
             <p>
-                This site is a <strong>fork / extension</strong> of ai03’s open-source
-                {' '}<a href="https://github.com/ai03-2725/yet-another-keyboard-builder">plate generator (YAKB)</a>.
-                The upstream project is an exceptionally accurate, client-side keyboard plate generator
-                (KLE layout in → DXF/SVG out).
+                YACB (Yet Another CAD Builder) is a fork of ai03&apos;s open-source
+                {' '}<a href="https://github.com/ai03-2725/yet-another-keyboard-builder" target="_blank" rel="noopener noreferrer">plate generator (YAKB)</a>,
+                extending its client-side KLE-to-DXF/SVG plate generator for 3D-printed hotswap keyboards.
             </p>
             <p>
-                <strong>What we add here:</strong> extra tooling aimed at people making
-                {' '}<strong>3D-printed custom keyboards</strong> with <strong>hotswap sockets</strong> —
-                stamp layers (MX hotswap fits, back cut, hole cuts, switchplace extrude), registration marks
-                for multi-layer alignment, and a workflow focused on printed builds.
-                <strong>MX</strong> and <strong>Kailh Choc PG1350</strong> stamp workflows are supported now.
+                <strong>What YACB adds:</strong> single-file multi-layer DXF/SVG exports containing switch plates,
+                back-cut pockets, 3.0 mm support bosses, optional LED slots, hole cuts, hotswap socket stamps
+                (<strong>MX</strong> and <strong>Kailh Choc PG1350</strong>), shell outlines, key outlines, and optional CAD title blocks.
             </p>
             <br />
-            <h4>Open source &amp; license</h4>
+            <h4>License &amp; upstream</h4>
             <p>
-                Upstream YAKB is free/open-source software under the
-                {' '}<strong>GNU Affero General Public License v3 (AGPL-3.0)</strong>.
-                That license already allows anyone to use, study, modify, and redistribute the software —
-                including building extensions like this — without asking the original author for special permission,
-                as long as you follow the license (keep it open source under AGPL, provide source when you distribute
-                or run a modified network service, and preserve copyright notices).
-            </p>
-            <p>
-                In short: forking and adding features for custom/3D-printed keyboard workflows is allowed by the license;
-                you do not need a private “OK” from the author, but you do need to honor AGPL terms.
+                YACB is licensed under the{' '}
+                <strong>GNU Affero General Public License v3.0 (AGPL-3.0)</strong>, derived from ai03&apos;s{' '}
+                <a href="https://github.com/ai03-2725/yet-another-keyboard-builder" target="_blank" rel="noopener noreferrer">yet-another-keyboard-builder</a>.
+                Corresponding source code is available at{' '}
+                <a href="https://github.com/Avaviel/yacb" target="_blank" rel="noopener noreferrer">github.com/Avaviel/yacb</a>.
             </p>
             <br />
-            <h4>Upstream project</h4>
-            <p>
-                Originally written in Python as a CLI and server-side tool; rewritten as a client-side web app
-                to provide a production-tested, accurate, versatile plate generator for keyboard makers.
-            </p>
-            <br />
-            <h4>Credits (upstream contributors)</h4>
-            <p>The following people have contributed help and/or information for making the original project possible.</p>
+            <h4>Upstream contributors</h4>
+            <p>The following people contributed help and information to the original YAKB project:</p>
             <p>
                 huygn<br />
                 jrhe<br />
@@ -264,36 +235,18 @@ export function AboutPane() {
             <br />
             <h4>Links</h4>
             <p>
-                This source:{' '}
-                <a href="https://github.com/Avaviel/yacb" target="_blank" rel="noreferrer">Avaviel/yacb</a>
+                Source code:{' '}
+                <a href="https://github.com/Avaviel/yacb" target="_blank" rel="noopener noreferrer">Avaviel/yacb</a>
                 <br />
                 Companion layout editor:{' '}
-                <a href="https://avaviel.com/kle-cad" target="_blank" rel="noreferrer">avaviel.com/kle-cad</a>
+                <a href="https://avaviel.com/kle-cad" target="_blank" rel="noopener noreferrer">avaviel.com/kle-cad</a>
                 <br />
-                <span className="small text-muted">
-                  GitHub Pages:{' '}
-                  <a href="https://avaviel.github.io/kle-cad" target="_blank" rel="noreferrer">avaviel.github.io/kle-cad</a>
-                </span>
+                Upstream plate generator:{' '}
+                <a href="https://github.com/ai03-2725/yet-another-keyboard-builder" target="_blank" rel="noopener noreferrer">ai03-2725/yet-another-keyboard-builder</a>
                 <br />
-                Upstream plategen:{' '}
-                <a href="https://github.com/ai03-2725/yet-another-keyboard-builder" target="_blank" rel="noreferrer">ai03-2725/yet-another-keyboard-builder</a>
-                <br />
-                Choc hotswap socket dimensions:{' '}
-                <a href="https://github.com/koktoh/keyswitch_model/blob/master/socket/step/choc.step" target="_blank" rel="noreferrer">koktoh/keyswitch_model choc.step</a>
-            </p>
-            <p>
-                Kailh Choc hotswap stamp dimensions are taken from
-                {' '}<a href="https://github.com/koktoh/keyswitch_model" target="_blank" rel="noreferrer">koktoh/keyswitch_model</a>
-                {' '}(<a href="https://github.com/koktoh/keyswitch_model/blob/master/socket/step/choc.step" target="_blank" rel="noreferrer">socket/step/choc.step</a>).
+                Kailh Choc hotswap socket reference:{' '}
+                <a href="https://github.com/koktoh/keyswitch_model/blob/master/socket/step/choc.step" target="_blank" rel="noopener noreferrer">koktoh/keyswitch_model (socket/step/choc.step)</a>
             </p>
         </div>
     )
 }
-
-
-
-
-
-
-
-
