@@ -55,12 +55,10 @@ export function DataHelpPane() {
             <h4 style={{ textTransform: "lowercase" }}>_layerOutlines</h4>
             <p>Value type: Object (layer id → offset / rounding / <code>op</code> / <code>opMm</code>)</p>
             <p>
-                Part-outline fields grow the silhouette from zone corners
-                (<code>Top-SWITCH_PLATE</code>, <code>Link-HOLE_CUTS</code>:
-                {' '}<code>offset</code> / <code>fillet</code>). Shell uses
-                {' '}<code>fromPlate</code> then <code>fromSelf</code>.
-                Back-cut <code>offset</code> grows the pocket from switch + stabs, not the plate.
-                {' '}<code>op</code> / <code>opMm</code> and the note are title-block only.
+                Per-layer outline settings: <code>Top-SWITCH_PLATE</code> and <code>Link-HOLE_CUTS</code> use
+                {' '}<code>offset</code> and <code>fillet</code> from zone corners; Shell uses
+                {' '}<code>fromPlate</code> and <code>fromSelf</code>; Back-cut <code>offset</code> adds clearance around switches and stabs.
+                {' '}<code>op</code> and <code>opMm</code> print on the title block.
             </p>
         </div>
     )
@@ -170,14 +168,12 @@ export function CompanionPane() {
         <div>
             <h2>Layout editor</h2>
             <p>
-                Draw the keyboard and plate-outline corners in
-                {' '}<strong>KLE-CAD</strong>, then paste the raw data into this page.
-                YACB turns that into switch plates and hotswap stamp layers for 3D-printed builds.
+                Lay out your keys and mark module corners in
+                {' '}<strong>KLE-CAD</strong>, then paste the layout JSON here to generate multi-layer DXFs for 3D printing and CAD.
             </p>
             <p>
-                Official keyboard-layout-editor.com will not accept the CAD zone fields
-                {' '}(<code>_z</code>, <code>_zi</code>, <code>_zones</code>).
-                Without those fields a layout still loads there, while KLE-CAD and YACB are designed to work together.
+                Standard keyboard-layout-editor.com does not support the CAD zone fields
+                {' '}(<code>_z</code>, <code>_zi</code>, <code>_zones</code>), though layouts without those fields still work in both tools.
             </p>
             <div className="cad-companion">
                 <a href="https://avaviel.com/kle-cad" target="_blank" rel="noopener noreferrer">KLE-CAD</a>
@@ -200,22 +196,21 @@ export function AboutPane() {
         <div>
             <h2>YACB</h2>
             <p>
-                YACB (Yet Another CAD Builder) is a fork of ai03&apos;s open-source
-                {' '}<a href="https://github.com/ai03-2725/yet-another-keyboard-builder" target="_blank" rel="noopener noreferrer">plate generator (YAKB)</a>,
-                extending its client-side KLE-to-DXF/SVG plate generator for 3D-printed hotswap keyboards.
+                YACB (Yet Another CAD Builder) is a fork of ai03&apos;s
+                {' '}<a href="https://github.com/ai03-2725/yet-another-keyboard-builder" target="_blank" rel="noopener noreferrer">plate generator (YAKB)</a>
+                {' '}built for 3D-printed hotswap keyboards.
             </p>
             <p>
-                <strong>What YACB adds:</strong> single-file multi-layer DXF/SVG exports containing switch plates,
-                back-cut pockets, 3.0 mm support bosses, optional LED slots, hole cuts, hotswap socket stamps
-                (<strong>MX</strong> and <strong>Kailh Choc PG1350</strong>), shell outlines, key outlines, and optional CAD title blocks.
+                It exports a single multi-layer DXF or SVG with switch plates, back-cut pockets, 3.0 mm support bosses,
+                optional LED slots, hole cuts, hotswap socket stamps (MX and Kailh Choc PG1350), case shells, key outlines,
+                and optional title blocks.
             </p>
             <br />
             <h4>License &amp; upstream</h4>
             <p>
-                YACB is licensed under the{' '}
-                <strong>GNU Affero General Public License v3.0 (AGPL-3.0)</strong>, derived from ai03&apos;s{' '}
+                Licensed under <strong>AGPL-3.0</strong>, forked from ai03&apos;s{' '}
                 <a href="https://github.com/ai03-2725/yet-another-keyboard-builder" target="_blank" rel="noopener noreferrer">yet-another-keyboard-builder</a>.
-                Corresponding source code is available at{' '}
+                Source code is at{' '}
                 <a href="https://github.com/Avaviel/yacb" target="_blank" rel="noopener noreferrer">github.com/Avaviel/yacb</a>.
             </p>
             <br />

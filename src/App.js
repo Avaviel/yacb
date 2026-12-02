@@ -23,7 +23,6 @@ import {
   exportDownloadDxf,
   exportDownloadSvg,
   makeDownloadFilename,
-  sanitizeFilenamePart,
 } from "./OtherPartsBuilder"
 import Decimal from "decimal.js"
 import fileDownload from 'js-file-download'
@@ -617,7 +616,7 @@ function App() {
 
       <div className="pt-4 pb-4">
         <h1 style={{ textTransform: "none" }}>YACB</h1>
-        <h5 className="text-muted pb-2">Yet Another CAD Builder — multi-layer plates and hotswap stamps for 3D-printed keyboards</h5>
+        <h5 className="text-muted pb-2">Yet Another CAD Builder: multi-layer plates and hotswap stamps for 3D-printed keyboards</h5>
       </div>
 
       <Card className="rounded shadow overflow-hidden mb-5">
@@ -637,8 +636,7 @@ function App() {
                   autoComplete="off"
                 />
                 <Form.Text className="text-muted d-block mb-3">
-                  Saved into the layout automatically; Copy / Paste carries your title block and plate settings.
-                  Drawing numbers (1.1–3.3) and cut/extrude amounts live on each drawing. Notes here print only on the overall title block.
+                  Saved in the layout JSON so Copy and Paste keep your title block and plate settings.
                 </Form.Text>
                 <Row className="g-2">
                   <Col md={6}>
@@ -684,9 +682,6 @@ function App() {
                     />
                   </Col>
                 </Row>
-                <Form.Text className="text-muted d-block mt-2 mb-0">
-                  Title and notes apply without rebuilding the plate.
-                </Form.Text>
               </Form>
             </Col>
             <Col xl={7} className="pe-xl-3 pb-3">
@@ -723,12 +718,12 @@ function App() {
 
       {!isSupportedWorkflow && (
         <Alert variant="warning" className="text-start">
-          This switch type is not part of the MX / Choc PG1350 stamp workflow yet.
-          Plate, Shell, and Keys layers will generate without hotswap or helper stamps.
-          If you want it added,{' '}
-          <a href="https://github.com/Avaviel/yacb" target="_blank" rel="noopener noreferrer">clone the repository</a>
-          {' '}and add stamps, or{' '}
-          <a href="https://github.com/Avaviel/yacb/issues" target="_blank" rel="noopener noreferrer">raise an issue</a>.
+          Hotswap stamps are only included for MX and Kailh Choc PG1350.
+          Plate, Shell, and Keys layers will still generate.
+          To add stamps for this switch,{' '}
+          <a href="https://github.com/Avaviel/yacb" target="_blank" rel="noopener noreferrer">clone the repo</a>
+          {' '}or{' '}
+          <a href="https://github.com/Avaviel/yacb/issues" target="_blank" rel="noopener noreferrer">open an issue</a>.
         </Alert>
       )}
 
@@ -783,7 +778,7 @@ function App() {
 
             <Col lg={4}>
               <h3>Filleting</h3>
-              <p>Switch-hole corner radius, not the plate outline. 0.5 mm works; larger radii can cause fitment issues.</p>
+              <p>Corner rounding for cutouts. 0.5 mm is a safe default; larger values can affect switch fit.</p>
               <Form className="ms-3 me-3">
                 <Form.Label>Switch Cutout Fillet Radius</Form.Label>
                 <Form.Control
@@ -842,7 +837,7 @@ function App() {
                       <option value="custom">Custom</option>
                     </Form.Select>
                     <Form.Text className="text-muted d-block mb-4">
-                      Standard Choc is 18×17 mm (not 19.05 MX). Custom clears the boxes so you can type your own.
+                      Standard Choc spacing is 18 × 17 mm. Choose Custom to enter your own dimensions.
                     </Form.Text>
                   </>
                 )}
@@ -1047,8 +1042,7 @@ function App() {
                         <span>
                           <strong>Include Top-Dots</strong>{' '}
                           <span className="text-muted">
-                            3.0 mm support bosses (1.8 mm tall) for a printed sandwich. Uncheck for a plain laser/CNC plate,
-                            or to place bosses yourself.
+                            3.0 mm support bosses (1.8 mm tall) for printed MX plates. Turn off for a flat plate.
                           </span>
                         </span>
                       }
@@ -1064,8 +1058,7 @@ function App() {
                         <span>
                           <strong>Include LED cutouts</strong>{' '}
                           <span className="text-muted">
-                            Drawing 1.4 Top-LED: a 7 × 1.5 mm slot with 0.75 mm round ends,
-                            centred 5.1 mm below each switch. Leave off unless you need through-plate LEDs.
+                            Adds a 7 × 1.5 mm LED slot centered 5.1 mm below each switch.
                           </span>
                         </span>
                       }
@@ -1081,7 +1074,7 @@ function App() {
                         <span>
                           <strong>Mirror stamps</strong>{' '}
                           <span className="text-muted">
-                            Flips stamp geometry left-right (hotswap, hole cuts, back cut, dots, LED).
+                            Flips hotswap, hole cut, back-cut, dot, and LED layers left to right.
                           </span>
                         </span>
                       }
@@ -1095,7 +1088,7 @@ function App() {
                         <span>
                           <strong>Include title blocks</strong>{' '}
                           <span className="text-muted">
-                            Adds stroked CAD title blocks to the export. Uncheck for clean geometry-only imports (SolidCraft, FreeCAD, slicers).
+                            Includes stroked title blocks in the export. Turn off for geometry-only CAD imports.
                           </span>
                         </span>
                       }
@@ -1105,8 +1098,7 @@ function App() {
                 <div className="mt-3 mb-2">
                   <h5 style={{ textTransform: "none" }}>Drawings</h5>
                   <p className="text-muted small">
-                    Each drawing below is a DXF layer. Part outline grows the silhouette from the zone
-                    corners, not the switch holes. Its title block holds the cut/extrude amount and notes.
+                    Each drawing exports as its own DXF layer. Outline settings adjust the outer edge from your zone corners, and cut/extrude notes print on each drawing&apos;s title block.
                   </p>
                   {(exportAssembly.layerGroups || []).map(group => (
                     <div key={group.group} className="mb-4">
@@ -1193,8 +1185,7 @@ function App() {
                                 )}
                               </Row>
                               <Form.Text className="text-muted d-block mb-0">
-                                Grows the back-cut pocket around the switch and stab housings, not the
-                                plate silhouette. Relief tabs sit at the top and bottom of each switch.
+                                Clearance around the switch and stabilizer housings. Relief tabs sit at the top and bottom of each switch.
                               </Form.Text>
                             </FieldBox>
                           ) : layer.outlineKind === "keys" ? (
@@ -1212,8 +1203,7 @@ function App() {
                                 </Col>
                               </Row>
                               <Form.Text className="text-muted d-block mb-0">
-                                Layout cell (1U = unit × unit), default 1 mm. Not the plate outline.
-                                Drawing 3.2.
+                                Individual keycap cells (1U × 1U, default 1 mm corner rounding).
                               </Form.Text>
                             </FieldBox>
                           ) : layer.outlineKind === "keys-mass" ? (
@@ -1241,7 +1231,7 @@ function App() {
                                 </Col>
                               </Row>
                               <Form.Text className="text-muted d-block mb-0">
-                                Union of touching keys, then grow and round, for case design. Drawing 3.3.
+                                Merges touching keys into a single outer cutout with clearance and corner rounding for case walls.
                               </Form.Text>
                             </FieldBox>
                           ) : layer.outlineKind === "plate" ? (
@@ -1269,8 +1259,7 @@ function App() {
                                 </Col>
                               </Row>
                               <Form.Text className="text-muted d-block mb-0">
-                                + grows out from the zone corners; 0 runs through the markers (looks inset).
-                                Not the switch-hole fillet.
+                                Pushes the plate edge outward from the zone corners (0 runs through the marker centers).
                               </Form.Text>
                             </FieldBox>
                           ) : null}
@@ -1314,9 +1303,8 @@ function App() {
                   ))}
                 </div>
                 <p className="text-muted small mb-0">
-                  Layers: {exportSummary || '—'}
-                  {' '}· one file like{' '}
-                  <code>{sanitizeFilenamePart(keyboardTitle || 'Keyboard')}.abc123.dxf</code>
+                  Layers: {exportSummary || '-'}
+                  {' '}(exported as a single multi-layer DXF or SVG)
                 </p>
               </Form>
             </Col>
@@ -1377,10 +1365,8 @@ function App() {
 
       <footer className="app-footer">
         <div>
-          YACB is free software under{' '}
-          <a href="https://github.com/Avaviel/yacb/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0</a>
-          {' · '}
-          <a href="https://github.com/Avaviel/yacb" target="_blank" rel="noopener noreferrer">Corresponding Source</a>
+          YACB ·{' '}
+          <a href="https://github.com/Avaviel/yacb" target="_blank" rel="noopener noreferrer">Source (AGPL-3.0)</a>
           {' · '}
           <a href="https://avaviel.com/kle-cad" target="_blank" rel="noopener noreferrer">KLE-CAD</a>
           {' · '}

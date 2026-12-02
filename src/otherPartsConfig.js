@@ -74,7 +74,7 @@ export const switchFamilies = [
   {
     id: 'mx',
     label: '★ MX',
-    description: 'Cherry MX–compatible hotswap and plate helper stamps',
+    description: 'Cherry MX compatible hotswap and plate helper stamps',
     cutoutType: 'mx-basic',
     includeDots: true,
     holeCutsStampId: 'hole-cuts',
