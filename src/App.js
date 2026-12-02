@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo } from "react"
-import { Button, Container, Card, Form, Row, Col, Image, Tab, Nav, Alert } from 'react-bootstrap'
+import { useState, useEffect, useMemo, useRef, useCallback } from "react"
+import { Button, Container, Card, Form, Row, Col, Tab, Nav, Alert } from 'react-bootstrap'
 import { parseKle, readKleLayerState, writeKleLayerState, normalizeYakbSettings } from "./KLEParser"
 import { buildPlate, zoneOutlineDefaults } from "./PlateBuilder"
 import {
@@ -7,7 +7,6 @@ import {
   defaultSwitchFamilyId,
   defaultFitId,
   getExportAssembly,
-  getExportSummary,
   defaultShellFromPlate,
   defaultShellFromSelf,
   layerFeatureDefault,
@@ -21,15 +20,34 @@ import { todayISODate } from "./TitleBlockBuilder"
 import {
   buildExportAssembly,
   decorateAndExport,
+  exportDownloadDxf,
+  exportDownloadSvg,
   makeDownloadFilename,
   sanitizeFilenamePart,
 } from "./OtherPartsBuilder"
-import { annotatedLayerName } from "./strokeText"
 import Decimal from "decimal.js"
 import fileDownload from 'js-file-download'
-import logo from './logo.png'
 import './App.css'
-import { DataHelpPane, SwitchCutoutPane, OtherCutoutPane, AdvancedPane, RegistrationHelpPane, CompanionPane, AboutPane } from './HelpPanes'
+import { DataHelpPane, SwitchCutoutPane, OtherCutoutPane, AdvancedPane, CompanionPane, AboutPane } from './HelpPanes'
+
+const SAMPLE_MACROPAD_KLE = JSON.stringify([
+  {
+    name: "Sample 4x4 Macropad",
+    _zones: { 1: { offset: 14, fillet: 5, shape: "convex" } },
+  },
+  [{ d: true, w: 0.5, h: 0.5, _z: 1, _zi: 0 }, "Z1.0", { x: 3, d: true, w: 0.5, h: 0.5, _z: 1, _zi: 1 }, "Z1.1"],
+  [{ y: -1 }, "7", "8", "9", "/"],
+  ["4", "5", "6", "*"],
+  ["1", "2", "3", { h: 2 }, "Enter"],
+  [{ w: 2 }, "0", "."],
+  [{ y: -0.5, d: true, w: 0.5, h: 0.5, _z: 1, _zi: 3 }, "Z1.3", { x: 3, d: true, w: 0.5, h: 0.5, _z: 1, _zi: 2 }, "Z1.2"],
+], null, 2)
+
+function parseValidNumber(raw) {
+  if (raw == null || String(raw).trim() === "") return null
+  const n = Number(raw)
+  return Number.isFinite(n) ? n : null
+}
 
 function FieldBox({ title, children }) {
   return (
@@ -43,31 +61,18 @@ function FieldBox({ title, children }) {
 function App() {
 
   const [kleText, setKleText] = useState("")
-  // Keyboard title used in download filenames (e.g. Macropad.lm9k2a.dxf)
   const [keyboardTitle, setKeyboardTitle] = useState("Keyboard")
-  const [titleDate, setTitleDate] = useState(() => {
-    const d = new Date()
-    const y = d.getFullYear()
-    const m = String(d.getMonth() + 1).padStart(2, "0")
-    const day = String(d.getDate()).padStart(2, "0")
-    return `${y}-${m}-${day}`
-  })
+  const [titleDate, setTitleDate] = useState(() => todayISODate())
   const [titleDesigner, setTitleDesigner] = useState("")
   const [titleJobNo, setTitleJobNo] = useState("")
   const [titleNotes, setTitleNotes] = useState("")
-  const [appliedTitle, setAppliedTitle] = useState(() => {
-    const d = new Date()
-    const y = d.getFullYear()
-    const m = String(d.getMonth() + 1).padStart(2, "0")
-    const day = String(d.getDate()).padStart(2, "0")
-    return {
-      keyboardTitle: "Keyboard",
-      date: `${y}-${m}-${day}`,
-      designer: "",
-      jobNo: "",
-      notes: "",
-    }
-  })
+  const [appliedTitle, setAppliedTitle] = useState(() => ({
+    keyboardTitle: "Keyboard",
+    date: todayISODate(),
+    designer: "",
+    jobNo: "",
+    notes: "",
+  }))
   const [clipStatus, setClipStatus] = useState("")
   const [layerNotes, setLayerNotes] = useState({})
   const [layerOutlines, setLayerOutlines] = useState({})
@@ -92,7 +97,8 @@ function App() {
   const [mirrorStamps, setMirrorStamps] = useState(false)
   const [includeDots, setIncludeDots] = useState(true)
   const [includeLed, setIncludeLed] = useState(false)
-  // Single full export (preview + dxf + svg)
+  const [includeTitleBlocks, setIncludeTitleBlocks] = useState(true)
+  // Single full export (previews + decorated model for lazy download)
   const [exportOutput, setExportOutput] = useState(null)
   const [geometryModel, setGeometryModel] = useState(null)
   const [appliedNotes, setAppliedNotes] = useState({})
@@ -100,17 +106,85 @@ function App() {
   const [previewLayout, setPreviewLayout] = useState("landscape")
   const [chocSpacingId, setChocSpacingId] = useState("18x17")
 
-  const selectedFamily = switchFamilies.find(f => f.id === stampSwitchFamily) || switchFamilies[0]
-  const dotsOptions = {
-    includeDots: includeDots && selectedFamily?.includeDots !== false,
-    includeLed: !!includeLed,
-  }
-  const exportSummary = getExportSummary(stampSwitchFamily, stampFit, dotsOptions)
-  const exportAssembly = getExportAssembly(stampSwitchFamily, stampFit, dotsOptions)
-  const zoneDefaults = useMemo(() => {
-    const parsed = parseKle(kleText)
-    return zoneOutlineDefaults((parsed && parsed.outlines) || [])
+  const kleTextRef = useRef(kleText)
+  kleTextRef.current = kleText
+  const skipNextPersistRef = useRef(false)
+  const clipTimerRef = useRef(null)
+
+  useEffect(() => () => {
+    if (clipTimerRef.current) {
+      window.clearTimeout(clipTimerRef.current)
+    }
+  }, [])
+
+  const isSupportedWorkflow = supportedCutoutTypes.includes(switchCutoutType)
+  const isChocWorkflow = switchCutoutType === "choc-cpg1350"
+
+  const selectedFamily = useMemo(
+    () => switchFamilies.find(f => f.id === stampSwitchFamily) || switchFamilies[0],
+    [stampSwitchFamily]
+  )
+
+  const exportAssembly = useMemo(
+    () => getExportAssembly(stampSwitchFamily, stampFit, {
+      includeDots: includeDots && selectedFamily?.includeDots !== false,
+      includeLed: !!includeLed,
+      plateOnly: !isSupportedWorkflow,
+    }),
+    [stampSwitchFamily, stampFit, includeDots, includeLed, selectedFamily, isSupportedWorkflow]
+  )
+
+  const exportSummary = exportAssembly?.layerSummary || '—'
+
+  // Parse KLE text once per change and reuse across validation, outlines, and geometry build.
+  const parsedKle = useMemo(() => {
+    if (!kleText || !String(kleText).trim()) return undefined
+    return parseKle(kleText)
   }, [kleText])
+
+  const parsedOutlines = useMemo(
+    () => (parsedKle && parsedKle.outlines) || [],
+    [parsedKle]
+  )
+
+  const zoneDefaults = useMemo(
+    () => zoneOutlineDefaults(parsedOutlines),
+    [parsedOutlines]
+  )
+
+  const numericValidation = useMemo(() => {
+    const swR = parseValidNumber(switchRadius)
+    const stR = parseValidNumber(stabilizerRadius)
+    const acR = parseValidNumber(acousticRadius)
+    const uW = parseValidNumber(unitWidth)
+    const uH = parseValidNumber(unitHeight)
+    const k = parseValidNumber(kerf)
+
+    const errors = []
+    if (uW == null || uW <= 0) errors.push("Unit Width must be a positive number.")
+    if (uH == null || uH <= 0) errors.push("Unit Height must be a positive number.")
+    if (swR == null || swR < 0) errors.push("Switch Cutout Fillet Radius must be 0 or greater.")
+    if (stR == null || stR < 0) errors.push("Stabilizer Cutout Fillet Radius must be 0 or greater.")
+    if (acR == null || acR < 0) errors.push("Acoustic Cutout Fillet Radius must be 0 or greater.")
+    if (k == null) errors.push("Kerf must be a valid number.")
+
+    return {
+      valid: errors.length === 0,
+      errorMessage: errors.join(" "),
+      values: { swR, stR, acR, uW, uH, k },
+    }
+  }, [switchRadius, stabilizerRadius, acousticRadius, unitWidth, unitHeight, kerf])
+
+  const kleErrorMessage = useMemo(() => {
+    if (!kleText || !String(kleText).trim()) return ""
+    if (parsedKle === null) {
+      return "Could not parse KLE data. Check for syntax errors such as missing brackets, quotes, or commas."
+    }
+    if (!parsedKle.keys || parsedKle.keys.length === 0) {
+      return "No keys found in the KLE data."
+    }
+    return ""
+  }, [kleText, parsedKle])
 
   const outlineField = (id, field, fallback) => {
     const saved = layerOutlines[id]
@@ -120,9 +194,22 @@ function App() {
     return fallback
   }
 
-  const geometrySignature = useMemo(() => {
-    const parsed = parseKle(kleText)
-    const keys = (parsed && parsed.keys) || []
+  // Geometry-only outline overrides (excludes title-block op/opMm so typing those skips rebuilds).
+  const appliedOutlineGeom = useMemo(() => {
+    const next = {}
+    for (const [id, row] of Object.entries(appliedOutlines || {})) {
+      if (!row || typeof row !== "object") continue
+      const copy = { ...row }
+      delete copy.op
+      delete copy.opMm
+      if (Object.keys(copy).length) next[id] = copy
+    }
+    return next
+  }, [appliedOutlines])
+
+  // Stable key/outline geometry signature so title-only KLE edits skip heavy plate/stamp rebuilds.
+  const kleGeometrySignature = useMemo(() => {
+    const keys = (parsedKle && parsedKle.keys) || []
     const keySig = keys.map(key => [
       String(key.centerX),
       String(key.centerY),
@@ -138,155 +225,133 @@ function App() {
       !!key.shift6UStabilizers,
       !!key.skipOrientationFix,
     ])
-    const appliedGeom = {}
-    for (const [id, row] of Object.entries(appliedOutlines || {})) {
-      if (!row || typeof row !== "object") continue
-      const next = { ...row }
-      delete next.op
-      delete next.opMm
-      if (Object.keys(next).length) appliedGeom[id] = next
-    }
-    return JSON.stringify({
-      keySig,
-      outlines: (parsed && parsed.outlines) || [],
-      outlineGeom: appliedGeom,
-      switchCutoutType,
-      stabilizerCutoutType,
-      acousticCutoutType,
-      switchRadius,
-      stabilizerRadius,
-      acousticRadius,
-      unitWidth,
-      unitHeight,
-      kerf,
-      stampSwitchFamily,
-      stampFit,
-      mirrorStamps,
-      includeDots,
-      includeLed,
-    })
-  }, [
-    kleText,
-    switchCutoutType,
-    stabilizerCutoutType,
-    acousticCutoutType,
-    switchRadius,
-    stabilizerRadius,
-    acousticRadius,
-    unitWidth,
-    unitHeight,
-    kerf,
-    stampSwitchFamily,
-    stampFit,
-    mirrorStamps,
-    includeDots,
-    includeLed,
-    appliedOutlines,
-  ])
+    return JSON.stringify({ keySig, outlines: parsedOutlines })
+  }, [parsedKle, parsedOutlines])
 
-  const titleExportOptions = () => {
-    const parsed = parseKle(kleText)
-    return {
-      switchCutoutType,
-      stabilizerCutoutType,
-      acousticCutoutType,
-      switchFilletRadius: new Decimal(switchRadius),
-      stabilizerFilletRadius: new Decimal(stabilizerRadius),
-      acousticFilletRadius: new Decimal(acousticRadius),
-      unitWidth: new Decimal(String(unitWidth).trim() || "invalid"),
-      unitHeight: new Decimal(String(unitHeight).trim() || "invalid"),
-      kerf: new Decimal(kerf),
-      mirrorStamps: !!mirrorStamps,
-      outlines: (parsed && parsed.outlines) || [],
-      layerNotes: appliedNotes,
-      layerOutlines: appliedOutlines,
-      keyboardTitle: appliedTitle.keyboardTitle || keyboardTitle,
-      titleBlock: {
-        date: appliedTitle.date || titleDate,
-        designer: appliedTitle.designer,
-        jobNo: appliedTitle.jobNo,
-        notes: appliedTitle.notes,
-      },
-      stampFamilyId: stampSwitchFamily,
-      skipEmbeddedOutlines: true,
-    }
+  const latestKleGeometryRef = useRef({ keys: [], outlines: [] })
+  latestKleGeometryRef.current = {
+    keys: (parsedKle && parsedKle.keys) || [],
+    outlines: parsedOutlines,
   }
 
-  // Heavy plate + stamps. Skips title-only KLE edits (notes, date, _yakb).
+  // Heavy plate + stamps geometry build. Skips title-only edits.
   useEffect(() => {
-    const parsed = parseKle(kleText)
-    const kleReturn = parsed && parsed.keys ? parsed.keys : parsed
-    const assembly = getExportAssembly(stampSwitchFamily, stampFit, dotsOptions)
-    const generatorOptions = {
-      ...titleExportOptions(),
-      layerNotes: appliedNotes,
-      skipTitleBlock: true,
-    }
-
-    if (!kleReturn || kleReturn.length === 0) {
+    const { keys, outlines } = latestKleGeometryRef.current
+    if (!keys.length || !numericValidation.valid) {
       setGeometryModel(null)
       setExportOutput({
-        id: assembly.id,
-        label: assembly.label,
-        description: assembly.description,
-        layerSummary: assembly.layerSummary,
+        id: exportAssembly.id,
+        label: exportAssembly.label,
+        description: exportAssembly.description,
+        layerSummary: exportAssembly.layerSummary,
         ready: false,
       })
       return
     }
 
+    const { swR, stR, acR, uW, uH, k } = numericValidation.values
+    const generatorOptions = {
+      switchCutoutType,
+      stabilizerCutoutType,
+      acousticCutoutType,
+      switchFilletRadius: new Decimal(swR),
+      stabilizerFilletRadius: new Decimal(stR),
+      acousticFilletRadius: new Decimal(acR),
+      unitWidth: new Decimal(uW),
+      unitHeight: new Decimal(uH),
+      kerf: new Decimal(k),
+      mirrorStamps: !!mirrorStamps,
+      outlines,
+      layerOutlines: appliedOutlineGeom,
+      stampFamilyId: stampSwitchFamily,
+      skipEmbeddedOutlines: true,
+      skipTitleBlock: true,
+    }
+
     try {
-      const mainPlateModel = buildPlate(kleReturn, generatorOptions)
-      const model = buildExportAssembly(assembly, kleReturn, generatorOptions, mainPlateModel)
+      const mainPlateModel = buildPlate(keys, generatorOptions)
+      const model = buildExportAssembly(exportAssembly, keys, generatorOptions, mainPlateModel)
       setGeometryModel(model)
       setExportOutput(current => ({
         ...(current || {}),
-        id: assembly.id,
-        label: assembly.label,
-        description: assembly.description,
-        layerSummary: assembly.layerSummary,
+        id: exportAssembly.id,
+        label: exportAssembly.label,
+        description: exportAssembly.description,
+        layerSummary: exportAssembly.layerSummary,
       }))
     } catch (error) {
-      console.log('Export build failed:', error)
       setGeometryModel(null)
       setExportOutput({
-        id: assembly.id,
-        label: assembly.label,
-        description: assembly.description,
-        layerSummary: assembly.layerSummary,
+        id: exportAssembly.id,
+        label: exportAssembly.label,
+        description: exportAssembly.description,
+        layerSummary: exportAssembly.layerSummary,
         ready: false,
       })
     }
-  }, [geometrySignature])
+  }, [
+    kleGeometrySignature,
+    exportAssembly,
+    numericValidation,
+    switchCutoutType,
+    stabilizerCutoutType,
+    acousticCutoutType,
+    mirrorStamps,
+    appliedOutlineGeom,
+    stampSwitchFamily,
+  ])
 
-  // Title blocks + SVG/DXF strings only. Safe to run after notes typing.
+  // Title blocks + lightweight preview SVGs only. Download DXF/SVG generated lazily on click.
   useEffect(() => {
-    const assembly = getExportAssembly(stampSwitchFamily, stampFit, dotsOptions)
     if (!geometryModel) {
       return
     }
     try {
-      const decorated = decorateAndExport(geometryModel, titleExportOptions())
+      const decorated = decorateAndExport(geometryModel, {
+        layerNotes: appliedNotes,
+        layerOutlines: appliedOutlines,
+        keyboardTitle: appliedTitle.keyboardTitle || "Keyboard",
+        titleBlock: {
+          date: appliedTitle.date || todayISODate(),
+          designer: appliedTitle.designer,
+          jobNo: appliedTitle.jobNo,
+          notes: appliedTitle.notes,
+        },
+        skipTitleBlock: !includeTitleBlocks,
+      })
       setExportOutput(current => ({
-        id: assembly.id,
-        label: assembly.label,
-        description: assembly.description,
-        layerSummary: assembly.layerSummary,
+        id: exportAssembly.id,
+        label: exportAssembly.label,
+        description: exportAssembly.description,
+        layerSummary: exportAssembly.layerSummary,
         ...(current || {}),
         ...decorated,
       }))
     } catch (error) {
-      console.log('Title export failed:', error)
+      setExportOutput(current => ({
+        ...(current || {}),
+        ready: false,
+      }))
     }
-  }, [geometryModel, appliedTitle, appliedNotes, appliedOutlines])
+  }, [geometryModel, exportAssembly, appliedTitle, appliedNotes, appliedOutlines, includeTitleBlocks])
 
-
-  const downloadExport = (fileData, extension) => {
-    const filename = makeDownloadFilename(keyboardTitle, extension)
-    fileDownload(fileData, filename)
+  const handleDownloadDxf = () => {
+    if (!exportOutput?.decoratedModel) return
+    const dxf = exportDownloadDxf(exportOutput.decoratedModel)
+    if (dxf) {
+      fileDownload(dxf, makeDownloadFilename(keyboardTitle, ".dxf"))
+    }
   }
 
-  const currentYakbSettings = () => normalizeYakbSettings({
+  const handleDownloadSvg = () => {
+    if (!exportOutput?.decoratedModel) return
+    const svg = exportDownloadSvg(exportOutput.decoratedModel)
+    if (svg) {
+      fileDownload(svg, makeDownloadFilename(keyboardTitle, ".svg"))
+    }
+  }
+
+  const currentYakbSettings = useCallback(() => normalizeYakbSettings({
     switchCutoutType,
     stabilizerCutoutType,
     acousticCutoutType,
@@ -301,8 +366,26 @@ function App() {
     mirrorStamps,
     includeDots,
     includeLed,
+    includeTitleBlocks,
     chocSpacingId,
-  })
+  }), [
+    switchCutoutType,
+    stabilizerCutoutType,
+    acousticCutoutType,
+    switchRadius,
+    stabilizerRadius,
+    acousticRadius,
+    unitWidth,
+    unitHeight,
+    kerf,
+    stampSwitchFamily,
+    stampFit,
+    mirrorStamps,
+    includeDots,
+    includeLed,
+    includeTitleBlocks,
+    chocSpacingId,
+  ])
 
   const applyYakbSettings = (raw) => {
     const yakb = normalizeYakbSettings(raw)
@@ -322,10 +405,15 @@ function App() {
     if (yakb.mirrorStamps != null) setMirrorStamps(!!yakb.mirrorStamps)
     if (yakb.includeDots != null) setIncludeDots(!!yakb.includeDots)
     if (yakb.includeLed != null) setIncludeLed(!!yakb.includeLed)
+    if (yakb.includeTitleBlocks != null) setIncludeTitleBlocks(!!yakb.includeTitleBlocks)
   }
 
-  const persistLayerState = (notes, outlines, title, titleBlock) => {
-    const written = writeKleLayerState(kleText, {
+  const persistLayerState = useCallback((notes, outlines, title, titleBlock) => {
+    const currentText = kleTextRef.current
+    if (!currentText || !String(currentText).trim()) {
+      return null
+    }
+    const written = writeKleLayerState(currentText, {
       notes,
       outlines,
       name: title != null ? title : keyboardTitle,
@@ -337,17 +425,17 @@ function App() {
       },
       yakb: currentYakbSettings(),
     })
-    if (written != null) {
+    if (written != null && written !== currentText) {
       setKleText(written)
     }
     return written
-  }
-
-  const handleTitleChange = (value) => {
-    setKeyboardTitle(value)
-  }
+  }, [keyboardTitle, titleDate, titleDesigner, titleJobNo, titleNotes, currentYakbSettings])
 
   useEffect(() => {
+    if (skipNextPersistRef.current) {
+      skipNextPersistRef.current = false
+      return undefined
+    }
     const timer = window.setTimeout(() => {
       setAppliedTitle({
         keyboardTitle,
@@ -358,9 +446,7 @@ function App() {
       })
       setAppliedNotes(layerNotes)
       setAppliedOutlines(layerOutlines)
-      if (kleText && String(kleText).trim()) {
-        persistLayerState(layerNotes, layerOutlines, keyboardTitle)
-      }
+      persistLayerState(layerNotes, layerOutlines, keyboardTitle)
     }, 400)
     return () => window.clearTimeout(timer)
   }, [
@@ -371,26 +457,18 @@ function App() {
     titleNotes,
     layerNotes,
     layerOutlines,
-    switchCutoutType,
-    stabilizerCutoutType,
-    acousticCutoutType,
-    switchRadius,
-    stabilizerRadius,
-    acousticRadius,
-    unitWidth,
-    unitHeight,
-    kerf,
-    stampSwitchFamily,
-    stampFit,
-    mirrorStamps,
-    includeDots,
-    includeLed,
-    chocSpacingId,
+    persistLayerState,
   ])
 
   const flashClip = (msg) => {
+    if (clipTimerRef.current) {
+      window.clearTimeout(clipTimerRef.current)
+    }
     setClipStatus(msg)
-    window.setTimeout(() => setClipStatus(""), 2000)
+    clipTimerRef.current = window.setTimeout(() => {
+      clipTimerRef.current = null
+      setClipStatus("")
+    }, 2000)
   }
 
   const copyKleLayout = async () => {
@@ -419,53 +497,40 @@ function App() {
       setKleText(text)
       return
     }
-    if (parsed.name) {
-      setKeyboardTitle(parsed.name)
-    }
-    setTitleDate(todayISODate())
-    if (parsed.titleBlock) {
-      setTitleDesigner(parsed.titleBlock.designer || "")
-      setTitleJobNo(parsed.titleBlock.jobNo || "")
-      setTitleNotes(parsed.titleBlock.notes || "")
-    }
+    const nextTitle = parsed.name || "Keyboard"
+    const nextDate = (parsed.titleBlock && parsed.titleBlock.date) ? parsed.titleBlock.date : todayISODate()
+    const nextDesigner = (parsed.titleBlock && parsed.titleBlock.designer) || ""
+    const nextJobNo = (parsed.titleBlock && parsed.titleBlock.jobNo) || ""
+    const nextNotes = (parsed.titleBlock && parsed.titleBlock.notes) || ""
+    const nextLayerNotes = parsed.notes || {}
+    const nextLayerOutlines = parsed.outlines || {}
+
+    skipNextPersistRef.current = true
+    setKeyboardTitle(nextTitle)
+    setTitleDate(nextDate)
+    setTitleDesigner(nextDesigner)
+    setTitleJobNo(nextJobNo)
+    setTitleNotes(nextNotes)
+    setAppliedTitle({
+      keyboardTitle: nextTitle,
+      date: nextDate,
+      designer: nextDesigner,
+      jobNo: nextJobNo,
+      notes: nextNotes,
+    })
+    setLayerNotes(nextLayerNotes)
+    setAppliedNotes(nextLayerNotes)
+    setLayerOutlines(nextLayerOutlines)
+    setAppliedOutlines(nextLayerOutlines)
     if (parsed.yakb) {
       applyYakbSettings(parsed.yakb)
     }
-    const hasNotes = Object.keys(parsed.notes).length
-    const hasOutlines = Object.keys(parsed.outlines).length
-    if (hasNotes || hasOutlines) {
-      if (hasNotes) {
-        setLayerNotes(parsed.notes)
-        setAppliedNotes(parsed.notes)
-      }
-      if (hasOutlines) {
-        setLayerOutlines(parsed.outlines)
-        setAppliedOutlines(parsed.outlines)
-      }
-      setKleText(text)
-      return
-    }
-    if (Object.keys(layerNotes).length || Object.keys(layerOutlines).length) {
-      const written = writeKleLayerState(text, {
-        notes: layerNotes,
-        outlines: layerOutlines,
-        name: parsed.name || keyboardTitle,
-        titleBlock: {
-          date: todayISODate(),
-          designer: (parsed.titleBlock && parsed.titleBlock.designer) || titleDesigner,
-          jobNo: (parsed.titleBlock && parsed.titleBlock.jobNo) || titleJobNo,
-          notes: (parsed.titleBlock && parsed.titleBlock.notes) || titleNotes,
-        },
-        yakb: parsed.yakb || currentYakbSettings(),
-      })
-      setKleText(written != null ? written : text)
-      return
-    }
-    setLayerNotes({})
-    setAppliedNotes({})
-    setLayerOutlines({})
-    setAppliedOutlines({})
     setKleText(text)
+  }
+
+  const loadSampleLayout = () => {
+    handleKleTextChange(SAMPLE_MACROPAD_KLE)
+    flashClip("Sample loaded")
   }
 
   const handleLayerNoteChange = (id, value) => {
@@ -547,20 +612,12 @@ function App() {
     setChocSpacingId(match ? match.id : "custom")
   }
 
-  const isSupportedWorkflow = supportedCutoutTypes.includes(switchCutoutType)
-  const isChocWorkflow = switchCutoutType === "choc-cpg1350"
-
-
   return (
     <Container className="App justify-content-center" style={{ textAlign: "center" }}>
 
       <div className="pt-4 pb-4">
-        <a href="https://ai03.com/" target="_blank" rel="noopener noreferrer">
-          <Image fluid={true} src={logo} className="m-4" style={{ maxHeight: "100px" }} />
-        </a>
-
         <h1 style={{ textTransform: "none" }}>YACB</h1>
-        <h5 className="pb-2">Plate tools for 3D-printed keyboards</h5>
+        <h5 className="text-muted pb-2">Yet Another CAD Builder — multi-layer plates and hotswap stamps for 3D-printed keyboards</h5>
       </div>
 
       <Card className="rounded shadow overflow-hidden mb-5">
@@ -575,14 +632,13 @@ function App() {
                   type="text"
                   value={keyboardTitle}
                   placeholder="e.g. Macropad"
-                  onChange={e => handleTitleChange(e.target.value)}
+                  onChange={e => setKeyboardTitle(e.target.value)}
                   aria-label="keyboard-title"
                   autoComplete="off"
                 />
                 <Form.Text className="text-muted d-block mb-3">
-                  Saved into the layout as <code>name</code>, <code>_titleBlock</code> and <code>_yakb</code>
-                  (cutouts, Choc spacing, fillets, stamps); Copy / Paste carries it. Drawing numbers (1.1–3.3)
-                  and cut/extrude amounts live on each drawing. Notes here prints only on the overall title block.
+                  Saved into the layout automatically; Copy / Paste carries your title block and plate settings.
+                  Drawing numbers (1.1–3.3) and cut/extrude amounts live on each drawing. Notes here print only on the overall title block.
                 </Form.Text>
                 <Row className="g-2">
                   <Col md={6}>
@@ -633,22 +689,32 @@ function App() {
                 </Form.Text>
               </Form>
             </Col>
-            <Col xl={7}>
+            <Col xl={7} className="pe-xl-3 pb-3">
               <div className="d-flex flex-wrap align-items-center gap-2 mb-2 pt-3 pe-2">
                 <Button size="sm" variant="outline-secondary" onClick={copyKleLayout}>Copy layout</Button>
                 <Button size="sm" variant="outline-secondary" onClick={pasteKleLayout}>Paste layout</Button>
+                <Button size="sm" variant="outline-primary" onClick={loadSampleLayout}>Sample layout</Button>
                 {clipStatus ? <span className="text-muted small">{clipStatus}</span> : null}
               </div>
-              <Form>
+              <Form onSubmit={e => e.preventDefault()}>
                 <Form.Control
                   as="textarea"
                   type="text"
+                  aria-label="kle-data"
                   style={{ fontFamily: 'monospace', height: '20vh', minHeight: "225px" }}
                   spellCheck="false"
-                  placeholder="Paste KLE raw data or JSON here"
+                  placeholder="Paste KLE raw data or JSON here, or click Sample layout"
                   value={kleText}
-                  onChange={e => handleKleTextChange(e.target.value)} />
+                  onChange={e => handleKleTextChange(e.target.value)}
+                />
               </Form>
+              {(kleErrorMessage || !numericValidation.valid) && (
+                <Alert variant="danger" className="text-start mt-2 mb-0 py-2 small">
+                  {kleErrorMessage}
+                  {kleErrorMessage && !numericValidation.valid ? <br /> : null}
+                  {!numericValidation.valid ? numericValidation.errorMessage : null}
+                </Alert>
+              )}
             </Col>
           </Row>
 
@@ -658,18 +724,15 @@ function App() {
       {!isSupportedWorkflow && (
         <Alert variant="warning" className="text-start">
           This switch type is not part of the MX / Choc PG1350 stamp workflow yet.
-          Plate cutouts may still generate, but hotswap and helper layers are not provided.
+          Plate, Shell, and Keys layers will generate without hotswap or helper stamps.
           If you want it added,{' '}
-          <a href="https://github.com/Avaviel/yacb" target="_blank" rel="noreferrer">clone the repository</a>
+          <a href="https://github.com/Avaviel/yacb" target="_blank" rel="noopener noreferrer">clone the repository</a>
           {' '}and add stamps, or{' '}
-          <a href="https://github.com/Avaviel/yacb/issues" target="_blank" rel="noreferrer">raise an issue</a>.
+          <a href="https://github.com/Avaviel/yacb/issues" target="_blank" rel="noopener noreferrer">raise an issue</a>.
         </Alert>
       )}
 
       <Card className="rounded shadow overflow-hidden mb-5">
-        {/* <Card.Header>
-          KLE Data
-        </Card.Header> */}
         <Card.Body>
           <Row>
             <Col lg={4}>
@@ -823,10 +886,7 @@ function App() {
                 />
               </Form>
             </Col>
-
-
           </Row>
-
         </Card.Body>
       </Card>
 
@@ -885,12 +945,12 @@ function App() {
             {(previewMode === "split"
               ? [
                   { title: "Top + Shell", svg: exportOutput?.previewTopShell },
-                  { title: "Link", svg: exportOutput?.previewLink },
+                  ...(exportOutput?.previewLink ? [{ title: "Link", svg: exportOutput.previewLink }] : []),
                 ]
               : previewMode === "layers"
               ? [
                   { title: "Top", svg: exportOutput?.previewTop },
-                  { title: "Link", svg: exportOutput?.previewLink },
+                  ...(exportOutput?.previewLink ? [{ title: "Link", svg: exportOutput.previewLink }] : []),
                   { title: "Shell", svg: exportOutput?.previewShell },
                   { title: "Keys", svg: exportOutput?.previewKeys },
                   { title: "Keys-MASS", svg: exportOutput?.previewKeysMass },
@@ -908,26 +968,27 @@ function App() {
           </Card.Body>
         )}
         <Card.Footer>
-          {exportOutput?.ready && exportOutput.dxf ? (
-            <Button
-              variant="light"
-              className="me-3"
-              onClick={() => { downloadExport(exportOutput.dxf, ".dxf") }}
-            >
-              Download DXF
-            </Button>
+          {exportOutput?.ready && exportOutput.decoratedModel ? (
+            <>
+              <Button
+                variant="light"
+                className="me-3"
+                onClick={handleDownloadDxf}
+              >
+                Download DXF
+              </Button>
+              <Button
+                variant="light"
+                onClick={handleDownloadSvg}
+              >
+                Download SVG
+              </Button>
+            </>
           ) : (
-            <Button variant="light" className="me-3" disabled>Download DXF</Button>
-          )}
-          {exportOutput?.ready && exportOutput.svg ? (
-            <Button
-              variant="light"
-              onClick={() => { downloadExport(exportOutput.svg, ".svg") }}
-            >
-              Download SVG
-            </Button>
-          ) : (
-            <Button variant="light" disabled>Download SVG</Button>
+            <>
+              <Button variant="light" className="me-3" disabled>Download DXF</Button>
+              <Button variant="light" disabled>Download SVG</Button>
+            </>
           )}
         </Card.Footer>
       </Card>
@@ -965,7 +1026,7 @@ function App() {
                       aria-label="stamp-hotswap-fit"
                       value={stampFit}
                       onChange={e => setStampFit(e.target.value)}
-                      disabled={!selectedFamily?.fits?.length}
+                      disabled={!isSupportedWorkflow || !selectedFamily?.fits?.length}
                     >
                       {(selectedFamily?.fits || []).map(fit => (
                         <option key={fit.id} value={fit.id}>{fit.label}</option>
@@ -979,14 +1040,14 @@ function App() {
                       type="checkbox"
                       id="include-dots"
                       className="mb-2"
-                      checked={includeDots && selectedFamily?.includeDots !== false}
-                      disabled={selectedFamily?.includeDots === false}
+                      checked={isSupportedWorkflow && includeDots && selectedFamily?.includeDots !== false}
+                      disabled={!isSupportedWorkflow || selectedFamily?.includeDots === false}
                       onChange={e => setIncludeDots(e.target.checked)}
                       label={
                         <span>
-                          <strong>Include Top-Dots</strong>
+                          <strong>Include Top-Dots</strong>{' '}
                           <span className="text-muted">
-                            1.8 mm support bosses for a printed sandwich. Uncheck for a plain laser/CNC plate,
+                            3.0 mm support bosses (1.8 mm tall) for a printed sandwich. Uncheck for a plain laser/CNC plate,
                             or to place bosses yourself.
                           </span>
                         </span>
@@ -996,11 +1057,12 @@ function App() {
                       type="checkbox"
                       id="include-led"
                       className="mb-2"
-                      checked={!!includeLed}
+                      checked={isSupportedWorkflow && !!includeLed}
+                      disabled={!isSupportedWorkflow}
                       onChange={e => setIncludeLed(e.target.checked)}
                       label={
                         <span>
-                          <strong>Include LED cutouts</strong>
+                          <strong>Include LED cutouts</strong>{' '}
                           <span className="text-muted">
                             Drawing 1.4 Top-LED: a 7 × 1.5 mm slot with 0.75 mm round ends,
                             centred 5.1 mm below each switch. Leave off unless you need through-plate LEDs.
@@ -1011,13 +1073,29 @@ function App() {
                     <Form.Check
                       type="checkbox"
                       id="mirror-stamps"
+                      className="mb-2"
                       checked={mirrorStamps}
+                      disabled={!isSupportedWorkflow}
                       onChange={e => setMirrorStamps(e.target.checked)}
                       label={
                         <span>
-                          <strong>Mirror stamps</strong>
+                          <strong>Mirror stamps</strong>{' '}
                           <span className="text-muted">
                             Flips stamp geometry left-right (hotswap, hole cuts, back cut, dots, LED).
+                          </span>
+                        </span>
+                      }
+                    />
+                    <Form.Check
+                      type="checkbox"
+                      id="include-title-blocks"
+                      checked={includeTitleBlocks}
+                      onChange={e => setIncludeTitleBlocks(e.target.checked)}
+                      label={
+                        <span>
+                          <strong>Include title blocks</strong>{' '}
+                          <span className="text-muted">
+                            Adds stroked CAD title blocks to the export. Uncheck for clean geometry-only imports (SolidCraft, FreeCAD, slicers).
                           </span>
                         </span>
                       }
@@ -1039,7 +1117,7 @@ function App() {
                             className="mb-2"
                             style={{ color: "#212529", fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", fontWeight: 600 }}
                           >
-                            {annotatedLayerName(layer.label, layerNotes[layer.id])}
+                            {layer.label}
                           </div>
                           {layer.outlineKind === "shell" ? (
                             <FieldBox title="Case outline">
@@ -1077,7 +1155,7 @@ function App() {
                               </Row>
                             </FieldBox>
                           ) : layer.outlineKind === "backcut" ? (
-                            <FieldBox title="Pocket (not the plate outline)">
+                            <FieldBox title="Back-cut pocket">
                               <Row className="g-2 mb-2">
                                 <Col md={stampSwitchFamily === "choc" ? 12 : 4}>
                                   <Form.Label className="mb-1">Grow from switch + stabs (mm)</Form.Label>
@@ -1116,7 +1194,7 @@ function App() {
                               </Row>
                               <Form.Text className="text-muted d-block mb-0">
                                 Grows the back-cut pocket around the switch and stab housings, not the
-                                plate silhouette. Bobbles sit on the switch top and bottom.
+                                plate silhouette. Relief tabs sit at the top and bottom of each switch.
                               </Form.Text>
                             </FieldBox>
                           ) : layer.outlineKind === "keys" ? (
@@ -1246,9 +1324,8 @@ function App() {
         </Card.Body>
       </Card>
 
-      <Card className="rounded shadow overflow-hidden mb-5" >
-
-        <Tab.Container id="left-tabs-example" defaultActiveKey="data">
+      <Card className="rounded shadow overflow-hidden mb-4">
+        <Tab.Container id="help-tabs" defaultActiveKey="data">
           <Row>
             <Col lg={4} as={Card.Header}>
               <Nav variant="pills" className="flex-column">
@@ -1263,9 +1340,6 @@ function App() {
                 </Nav.Item>
                 <Nav.Item className="me-0">
                   <Nav.Link eventKey="advanced">Advanced</Nav.Link>
-                </Nav.Item>
-                <Nav.Item className="me-0">
-                  <Nav.Link eventKey="registration">Registration marks</Nav.Link>
                 </Nav.Item>
                 <Nav.Item className="me-0">
                   <Nav.Link eventKey="companion">Layout editor</Nav.Link>
@@ -1289,9 +1363,6 @@ function App() {
                 <Tab.Pane eventKey="advanced" style={{ textAlign: "left" }}>
                   <AdvancedPane />
                 </Tab.Pane>
-                <Tab.Pane eventKey="registration" style={{ textAlign: "left" }}>
-                  <RegistrationHelpPane />
-                </Tab.Pane>
                 <Tab.Pane eventKey="companion" style={{ textAlign: "left" }}>
                   <CompanionPane />
                 </Tab.Pane>
@@ -1300,16 +1371,23 @@ function App() {
                 </Tab.Pane>
               </Tab.Content>
             </Col>
-
           </Row>
-
         </Tab.Container>
-
       </Card>
 
-      <br />
-
-
+      <footer className="app-footer">
+        <div>
+          YACB is free software under{' '}
+          <a href="https://github.com/Avaviel/yacb/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0</a>
+          {' · '}
+          <a href="https://github.com/Avaviel/yacb" target="_blank" rel="noopener noreferrer">Corresponding Source</a>
+          {' · '}
+          <a href="https://avaviel.com/kle-cad" target="_blank" rel="noopener noreferrer">KLE-CAD</a>
+          {' · '}
+          Based on{' '}
+          <a href="https://github.com/ai03-2725/yet-another-keyboard-builder" target="_blank" rel="noopener noreferrer">ai03&apos;s YAKB</a>
+        </div>
+      </footer>
 
     </Container>
   );

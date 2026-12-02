@@ -12,13 +12,21 @@ import {
   TITLE_BLOCK_MARGIN,
   featureFromOutline,
 } from './TitleBlockBuilder'
-import { buildOutlineModel, zoneOutlineDefaults } from './PlateBuilder'
+import { buildOutlineModel } from './PlateBuilder'
 import { defaultShellFromPlate, defaultShellFromSelf, layerFeatureDefault } from './otherPartsConfig'
 import { buildBackCutPart } from './BackCutBuilder'
-import { clusterMergeCircles, isKeyStaggered, stripTopStampCircles } from './overkill'
+import { isKeyStaggered, stripTopStampCircles } from './overkill'
 import { buildPlacedDots } from './DotsBuilder'
 import { buildKeyOutlines, buildKeyMass, KEYS_LAYER, KEYS_MASS_LAYER } from './KeyOutlineBuilder'
 import { buildLedCutouts, LED_LAYER } from './LedCutBuilder'
+
+function parseOptionalNum(value) {
+  if (value == null || (typeof value === 'string' && value.trim() === '')) {
+    return null
+  }
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
 
 /**
  * Convert a stamp JSON document into a maker.js model.
@@ -45,7 +53,6 @@ export function stampJsonToModel(stampData, layerName) {
       const endDeg = (pathDef.endAngle * 180) / Math.PI
       path = new makerjs.paths.Arc(pathDef.origin, pathDef.radius, startDeg, endDeg)
     } else {
-      console.warn(`Unsupported stamp path type "${pathDef.type}" on "${name}", skipping`)
       continue
     }
 
@@ -56,44 +63,6 @@ export function stampJsonToModel(stampData, layerName) {
   return {
     paths,
     layer: layerName,
-  }
-}
-
-/**
- * Simple registration X (two crossed lines).
- * Center defaults to (-100, -100); pass x/y in millimeters to relocate.
- */
-export function buildRegistrationMark(layerName = 'CONSTRUCTION', x = -100, y = -100) {
-  const cx = Number(x)
-  const cy = Number(y)
-  const half = 5
-
-  const safeX = Number.isFinite(cx) ? cx : -100
-  const safeY = Number.isFinite(cy) ? cy : -100
-
-  const line1 = new makerjs.paths.Line([safeX - half, safeY - half], [safeX + half, safeY + half])
-  const line2 = new makerjs.paths.Line([safeX - half, safeY + half], [safeX + half, safeY - half])
-  line1.layer = layerName
-  line2.layer = layerName
-
-  return {
-    paths: {
-      registrationX1: line1,
-      registrationX2: line2,
-    },
-    layer: layerName,
-  }
-}
-
-/** Read registration center from generatorOptions (mm), with defaults. */
-export function getRegistrationCenter(generatorOptions) {
-  const xRaw = generatorOptions?.registrationX
-  const yRaw = generatorOptions?.registrationY
-  const x = xRaw instanceof Decimal ? xRaw.toNumber() : Number(xRaw)
-  const y = yRaw instanceof Decimal ? yRaw.toNumber() : Number(yRaw)
-  return {
-    x: Number.isFinite(x) ? x : -100,
-    y: Number.isFinite(y) ? y : -100,
   }
 }
 
@@ -127,19 +96,11 @@ function applyLayer(model, layerName) {
 /**
  * Build a stamp part by placing the stamp template at every key center,
  * using the same origin / rotation logic as switch cutouts in PlateBuilder.
- *
- * @param {boolean} includeRegistration - when false, omit CONSTRUCTION marks
- *   (used when assembling multi-layer part files that share one registration set)
- *
- * Optional generatorOptions.mirrorStamps: left-right mirror of stamp geometry only.
- * Registration marks are NEVER mirrored.
- *
- * FUTURE (Kailh Choc): same mirrorStamps + non-mirrored registration rules.
+ * Optional generatorOptions.mirrorStamps flips stamp geometry left-right.
  */
-export function buildStampPart(stampData, keysArray, generatorOptions, layerName, includeRegistration = true, stampOptions) {
+export function buildStampPart(stampData, keysArray, generatorOptions, layerName, stampOptions) {
   let template = stampJsonToModel(stampData, layerName)
 
-  // Left-right flip of the stamp pattern (not registration)
   if (generatorOptions && generatorOptions.mirrorStamps) {
     template = makerjs.model.mirror(template, true, false)
     applyLayer(template, layerName)
@@ -178,61 +139,8 @@ export function buildStampPart(stampData, keysArray, generatorOptions, layerName
     id += 1
   }
 
-  // Stamp geometry on its own layer…
   applyLayer(canvas, layerName)
-
-  // Registration omitted by default (geometry is co-aligned). Kept only if explicitly requested.
-  if (includeRegistration) {
-    const reg = getRegistrationCenter(generatorOptions)
-    canvas.models.Registration = buildRegistrationMark('CONSTRUCTION', reg.x, reg.y)
-  }
-
   return canvas
-}
-
-/**
- * Build an other-part model from a config entry.
- * Returns null if the part cannot be built yet (e.g. stamp with no keys).
- */
-export function buildOtherPart(partConfig, keysArray, generatorOptions) {
-  if (partConfig.type === 'generated') {
-    if (partConfig.generator === 'registrationX') {
-      const reg = getRegistrationCenter(generatorOptions)
-      return buildRegistrationMark(partConfig.layerName || 'CONSTRUCTION', reg.x, reg.y)
-    }
-    throw new Error(`Unknown generated part generator: ${partConfig.generator}`)
-  }
-
-  // Stamp file entry
-  if (!keysArray || keysArray.length === 0) {
-    return null
-  }
-
-  if (!partConfig.stampData) {
-    throw new Error(`Stamp part "${partConfig.id}" has no stampData`)
-  }
-
-  return buildStampPart(
-    partConfig.stampData,
-    keysArray,
-    generatorOptions,
-    partConfig.layerName,
-    true
-  )
-}
-
-/**
- * Strip registration sub-models so assemblies can share a single CONSTRUCTION mark.
- */
-function stripRegistration(model) {
-  if (!model) {
-    return model
-  }
-  const clone = makerjs.model.clone(model)
-  if (clone.models && clone.models.Registration) {
-    delete clone.models.Registration
-  }
-  return clone
 }
 
 /**
@@ -253,7 +161,7 @@ export function buildExportAssembly(assembly, keysArray, generatorOptions, mainP
     if (!mainPlateModel) {
       return null
     }
-    const plate = stripRegistration(mainPlateModel)
+    const plate = makerjs.model.clone(mainPlateModel)
     applyLayer(plate, assembly.mainPlateLayerName || 'Top-SWITCH_PLATE')
     canvas.models.TopSwitchPlate = plate
   }
@@ -266,20 +174,14 @@ export function buildExportAssembly(assembly, keysArray, generatorOptions, mainP
       canvas.models[key] = backCut
       continue
     }
-    if (key === "TopDots") {
-      const dots = buildPlacedDots(
-        keysArray,
-        generatorOptions,
-        stamp.layerName,
-        canvas.models.TopBackCut
-      )
+    if (stamp.type === 'dots' || key === 'TopDots') {
+      const dots = buildPlacedDots(keysArray, generatorOptions, stamp.layerName)
       if (dots) {
-        clusterMergeCircles(dots)
         canvas.models[key] = dots
       }
       continue
     }
-    if (stamp.type === "led" || key === "TopLed") {
+    if (stamp.type === 'led' || key === 'TopLed') {
       const leds = buildLedCutouts(keysArray, generatorOptions, stamp.layerName || LED_LAYER)
       if (leds) {
         canvas.models[key] = leds
@@ -294,13 +196,10 @@ export function buildExportAssembly(assembly, keysArray, generatorOptions, mainP
       keysArray,
       generatorOptions,
       stamp.layerName,
-      false,
       null
     )
     canvas.models[key] = stampModel
   }
-
-  // No CONSTRUCTION / registration — all layers share the same origin already.
 
   attachLayerOutlines(canvas, assembly, generatorOptions)
   const keyOutlines = buildKeyOutlines(keysArray, generatorOptions, KEYS_LAYER)
@@ -311,11 +210,6 @@ export function buildExportAssembly(assembly, keysArray, generatorOptions, mainP
   if (keyMass) {
     canvas.models.KeysMass = keyMass
   }
-  applyLayerNotes(
-    canvas,
-    generatorOptions && generatorOptions.layerNotes,
-    assembly
-  )
   if (!(generatorOptions && generatorOptions.skipTitleBlock)) {
     attachTitleBlock(canvas, generatorOptions)
   }
@@ -487,21 +381,21 @@ export function dxfLayerOptions(model) {
   return layerOptions
 }
 
-function layerOutlineValues(layerOutlines, id, zoneDefaults) {
+function layerOutlineOverrides(layerOutlines, id) {
   const saved = (layerOutlines && layerOutlines[id]) || {}
-  const offset = saved.offset != null && saved.offset !== "" ? Number(saved.offset) : zoneDefaults.offset
-  const fillet = saved.fillet != null && saved.fillet !== "" ? Number(saved.fillet) : zoneDefaults.fillet
-  return {
-    offset: Number.isFinite(offset) ? offset : zoneDefaults.offset,
-    fillet: Number.isFinite(fillet) ? fillet : zoneDefaults.fillet,
-  }
+  const out = {}
+  const offset = parseOptionalNum(saved.offset)
+  const fillet = parseOptionalNum(saved.fillet)
+  if (offset != null) out.offset = offset
+  if (fillet != null) out.fillet = fillet
+  return out
 }
 
-function attachOutlineToModel(target, outlines, generatorOptions, offset, fillet, layerName) {
+function attachOutlineToModel(target, outlines, generatorOptions, outlineOptions, layerName) {
   if (!target) {
     return
   }
-  const outline = buildOutlineModel(outlines, generatorOptions, { offset, fillet })
+  const outline = buildOutlineModel(outlines, generatorOptions, outlineOptions)
   if (!outline) {
     return
   }
@@ -518,16 +412,14 @@ function attachLayerOutlines(canvas, assembly, generatorOptions) {
     return
   }
   const layerOutlines = (generatorOptions && generatorOptions.layerOutlines) || {}
-  const zoneDefaults = zoneOutlineDefaults(outlines)
 
   if (canvas.models.TopSwitchPlate) {
-    const { offset, fillet } = layerOutlineValues(layerOutlines, "Top-SWITCH_PLATE", zoneDefaults)
+    const plateOverrides = layerOutlineOverrides(layerOutlines, "Top-SWITCH_PLATE")
     attachOutlineToModel(
       canvas.models.TopSwitchPlate,
       outlines,
       generatorOptions,
-      offset,
-      fillet,
+      plateOverrides,
       assembly.mainPlateLayerName || "Top-SWITCH_PLATE"
     )
   }
@@ -538,20 +430,34 @@ function attachLayerOutlines(canvas, assembly, generatorOptions) {
     }
     const model = canvas.models[stamp.modelKey || stamp.id]
     const id = stamp.noteId || stamp.layerName
-    const { offset, fillet } = layerOutlineValues(layerOutlines, id, zoneDefaults)
-    attachOutlineToModel(model, outlines, generatorOptions, offset, fillet, stamp.layerName)
+    const stampOverrides = layerOutlineOverrides(layerOutlines, id)
+    attachOutlineToModel(model, outlines, generatorOptions, stampOverrides, stamp.layerName)
   }
 
-  const plate = layerOutlineValues(layerOutlines, "Top-SWITCH_PLATE", zoneDefaults)
+  const plateOverrides = layerOutlineOverrides(layerOutlines, "Top-SWITCH_PLATE")
   const shellSaved = layerOutlines.Shell || {}
-  const fromPlate = Number(shellSaved.fromPlate)
-  const fromSelf = Number(shellSaved.fromSelf)
-  const shellFillet = Number(shellSaved.fillet)
-  const innerOff = plate.offset + (Number.isFinite(fromPlate) ? fromPlate : defaultShellFromPlate)
-  const outerOff = innerOff + (Number.isFinite(fromSelf) ? fromSelf : defaultShellFromSelf)
-  const fillet = Number.isFinite(shellFillet) ? shellFillet : zoneDefaults.fillet
-  const inner = buildOutlineModel(outlines, generatorOptions, { offset: innerOff, fillet })
-  const outer = buildOutlineModel(outlines, generatorOptions, { offset: outerOff, fillet })
+  const fromPlateParsed = parseOptionalNum(shellSaved.fromPlate)
+  const fromSelfParsed = parseOptionalNum(shellSaved.fromSelf)
+  const shellFilletParsed = parseOptionalNum(shellSaved.fillet)
+  const fromPlate = fromPlateParsed != null ? fromPlateParsed : defaultShellFromPlate
+  const fromSelf = fromSelfParsed != null ? fromSelfParsed : defaultShellFromSelf
+
+  const baseShellOpts = {}
+  if (plateOverrides.offset != null) {
+    baseShellOpts.offset = plateOverrides.offset
+  }
+  if (shellFilletParsed != null) {
+    baseShellOpts.fillet = shellFilletParsed
+  }
+
+  const inner = buildOutlineModel(outlines, generatorOptions, {
+    ...baseShellOpts,
+    offsetDelta: fromPlate,
+  })
+  const outer = buildOutlineModel(outlines, generatorOptions, {
+    ...baseShellOpts,
+    offsetDelta: fromPlate + fromSelf,
+  })
   if (!inner && !outer) {
     return
   }
@@ -571,13 +477,6 @@ function noteForLayer(layerNotes, noteId, layerName) {
     return ""
   }
   return String(layerNotes[noteId] || layerNotes[layerName] || "").trim()
-}
-
-/**
- * Layer notes print in that drawing's title block. DXF layer names stay clean.
- */
-export function applyLayerNotes(canvas) {
-  return canvas
 }
 
 function layerNameForModel(key, model) {
@@ -778,6 +677,39 @@ const previewGroupKeys = {
   mass: ["KeysMass"],
 }
 
+/** Lightweight preview SVG without cloning or DXF serialization. */
+export function exportPreviewSvg(model) {
+  if (!model) {
+    return null
+  }
+  return makerjs.exporter.toSVG(model, {
+    stroke: 'white',
+    strokeWidth: '0.5mm',
+    svgAttrs: { width: '100%', height: 'auto' },
+  })
+}
+
+/** Full CAD DXF export (normalized arcs, sanitized layers, millimeter units). */
+export function exportDownloadDxf(model) {
+  if (!model) {
+    return null
+  }
+  const downloadModel = prepareModelForCadExport(model)
+  return makerjs.exporter.toDXF(downloadModel, {
+    units: makerjs.unitType.Millimeter,
+    layerOptions: dxfLayerOptions(downloadModel),
+  })
+}
+
+/** Full CAD SVG export (normalized arcs, sanitized layers, millimeter units). */
+export function exportDownloadSvg(model) {
+  if (!model) {
+    return null
+  }
+  const downloadModel = prepareModelForCadExport(model)
+  return makerjs.exporter.toSVG(downloadModel, { units: makerjs.unitType.Millimeter })
+}
+
 /** One preview pane per top-level export model, in export order. */
 export function previewLayerPanes(model) {
   if (!model || !model.models) {
@@ -786,10 +718,9 @@ export function previewLayerPanes(model) {
   return Object.keys(model.models).filter(key => String(key).indexOf("TitleBlock") !== 0).map(key => {
     const child = model.models[key]
     const layerName = layerNameForModel(key, child)
-    const exported = exportOtherPart({ models: { [key]: child } })
     return {
       title: layerName,
-      svg: exported && exported.previewSvg,
+      svg: exportPreviewSvg({ models: { [key]: child } }),
     }
   })
 }
@@ -822,33 +753,30 @@ export function previewSubset(model, groups) {
 }
 
 /**
- * Clone a geometry-only assembly, stamp title blocks, and build preview/download strings.
+ * Clone a geometry-only assembly, optionally stamp title blocks, and build lightweight
+ * preview SVGs only. Downloadable DXF/SVG strings are generated lazily on download click.
  */
 export function decorateAndExport(model, generatorOptions) {
   if (!model) {
     return { ready: false }
   }
   const next = makerjs.model.clone(model)
-  attachTitleBlock(next, generatorOptions)
-  const exported = exportOtherPart(next)
-  const together = exportOtherPart(previewSubset(next, ["top", "link", "shell", "keys", "mass"]))
-  const topOnly = exportOtherPart(previewSubset(next, ["top"]))
-  const shellOnly = exportOtherPart(previewSubset(next, ["shell"]))
-  const keysOnly = exportOtherPart(previewSubset(next, ["keys"]))
-  const massOnly = exportOtherPart(previewSubset(next, ["mass"]))
-  const topShell = exportOtherPart(previewSubset(next, ["top", "shell", "keys", "mass"]))
-  const linkOnly = exportOtherPart(previewSubset(next, ["link"]))
+  if (!(generatorOptions && generatorOptions.skipTitleBlock)) {
+    attachTitleBlock(next, generatorOptions)
+  }
+  const together = exportPreviewSvg(previewSubset(next, ["top", "link", "shell", "keys", "mass"]))
+  const previewSvg = together || exportPreviewSvg(next)
   return {
-    ...(exported || {}),
-    previewSvg: (together && together.previewSvg) || (exported && exported.previewSvg),
-    previewTop: topOnly && topOnly.previewSvg,
-    previewShell: shellOnly && shellOnly.previewSvg,
-    previewKeys: keysOnly && keysOnly.previewSvg,
-    previewKeysMass: massOnly && massOnly.previewSvg,
-    previewTopShell: topShell && topShell.previewSvg,
-    previewLink: linkOnly && linkOnly.previewSvg,
+    decoratedModel: next,
+    previewSvg,
+    previewTop: exportPreviewSvg(previewSubset(next, ["top"])),
+    previewShell: exportPreviewSvg(previewSubset(next, ["shell"])),
+    previewKeys: exportPreviewSvg(previewSubset(next, ["keys"])),
+    previewKeysMass: exportPreviewSvg(previewSubset(next, ["mass"])),
+    previewTopShell: exportPreviewSvg(previewSubset(next, ["top", "shell", "keys", "mass"])),
+    previewLink: exportPreviewSvg(previewSubset(next, ["link"])),
     previewEach: previewLayerPanes(next),
-    ready: !!exported,
+    ready: !!previewSvg,
   }
 }
 
@@ -856,19 +784,13 @@ export function exportOtherPart(model) {
   if (!model) {
     return null
   }
-
-  const previewSvg = makerjs.exporter.toSVG(model, {
-    stroke: 'white',
-    strokeWidth: '0.5mm',
-    svgAttrs: { width: '100%', height: 'auto' },
-  })
+  const previewSvg = exportPreviewSvg(model)
   const downloadModel = prepareModelForCadExport(model)
   const svg = makerjs.exporter.toSVG(downloadModel, { units: makerjs.unitType.Millimeter })
   const dxf = makerjs.exporter.toDXF(downloadModel, {
     units: makerjs.unitType.Millimeter,
     layerOptions: dxfLayerOptions(downloadModel),
   })
-
   return { previewSvg, svg, dxf }
 }
 
